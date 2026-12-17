@@ -24,20 +24,23 @@ const CLEAR = 0.144;
 const STEP = 0.414;
 const Z0 = -LEN / 2;
 
-const FRONT_Z = 1.38;
-const REAR_Z = -1.48;
+const FRONT_Z = 1.36;
+const REAR_Z = -1.46;
 const FRONT_R = 0.325;
 const REAR_R = 0.382;
-const FRONT_TRACK = 0.70;
-const REAR_TRACK = 0.55;
+const FRONT_TRACK = 0.76;
+const REAR_TRACK = 0.58;
 
 const DOOR_OPEN = 66 * Math.PI / 180;
 const TRUNK_OPEN = 70 * Math.PI / 180;
 const DOOR_TIME = 2.8;
 const TRUNK_TIME = 3.2;
 
-const NS = 260;
-const NU = 40;
+const NS = 120;
+const NU = 32;
+const DOOR = { s0: 0.44, s1: 0.66, u0: 0.22, u1: 0.56 };
+const TRUNK = { s0: 0.05, s1: 0.30, u0: 0.60, u1: 0.99 };
+const WIND = { s0: 0.645, s1: 0.73, u0: 0.66, u1: 0.99 };
 
 const canvas = document.getElementById('cab-canvas');
 const stage = document.getElementById('cab-stage');
@@ -95,41 +98,22 @@ function surface(s, u, side) {
   return new THREE.Vector3(side < 0 ? -x : x, y, Z0 + s * LEN);
 }
 
-const ARCHES = [
-  { z: FRONT_Z, y: FRONT_R, r: FRONT_R + 0.045 },
-  { z: REAR_Z, y: REAR_R, r: REAR_R + 0.04 }
-];
-
-/* Pull a point that falls inside a wheel opening out to the arch circle,
-   so the cut follows the tire instead of the grid. */
-function clipArch(p) {
-  if (Math.abs(p.x) < 0.36) return { v: p, inside: false };
-  for (let i = 0; i < ARCHES.length; i++) {
-    const w = ARCHES[i];
-    const dz = p.z - w.z;
-    const dy = p.y - w.y;
-    const dist = Math.hypot(dz, dy);
-    if (dist < w.r && dist > 1e-4) {
-      const scale = w.r / dist;
-      return { v: new THREE.Vector3(p.x, w.y + dy * scale, w.z + dz * scale), inside: true };
-    }
+function inArch(x, y, z) {
+  if (Math.abs(x) < 0.50) return false;
+  const wheels = [
+    { z: FRONT_Z, y: FRONT_R, r: FRONT_R + 0.028 },
+    { z: REAR_Z, y: REAR_R, r: REAR_R + 0.022 }
+  ];
+  for (let i = 0; i < wheels.length; i++) {
+    const w = wheels[i];
+    const dz = z - w.z, dy = y - w.y;
+    if (dz * dz + dy * dy < w.r * w.r) return true;
   }
-  return { v: p, inside: false };
+  return false;
 }
 
-function region(s, u, x, y, z) {
-  const ax = Math.abs(x);
-  if (s > 0.63 && s < 0.735 && u > 0.64 && y > 0.90) return 'glass';
-  if (s > 0.40 && s < 0.67 && u > 0.18 && u < 0.60 && ax > 0.34 && y > STEP - 0.02) {
-    if (u > 0.44) return 'doorGlass';
-    return 'door';
-  }
-  if (s > 0.20 && s < 0.40 && u > 0.40 && u < 0.64 && ax > 0.30 && y > 0.68) return 'sail';
-  if (s < 0.36 && s > 0.045 && u > 0.52 && y > 0.60) return 'trunk';
-  if (s < 0.09 && y < 0.56 && u < 0.72) return 'bumper';
-  if (s > 0.92 && y < 0.50) return 'nose';
-  if (s > 0.22 && s < 0.74 && y < 0.38 && y > 0.14 && ax > 0.46 && u > 0.12 && u < 0.48) return 'sill';
-  return 'body';
+function inRect(s, u, r) {
+  return s >= r.s0 && s < r.s1 && u >= r.u0 && u < r.u1;
 }
 
 function pullIn(p, amt) {
@@ -204,68 +188,95 @@ function worldToLocal(mesh, hinge, qInv) {
   mesh.geometry.computeVertexNormals();
 }
 
+function pushTri(list, a, b, c, side) {
+  if (side > 0) list.push(a, b, c);
+  else list.push(a, c, b);
+}
+
+function emitPatch(list, s0, s1, u0, u1, ns, nu, side, shift) {
+  for (let i = 0; i < ns; i++) {
+    for (let j = 0; j < nu; j++) {
+      const sa = s0 + (s1 - s0) * i / ns;
+      const sb = s0 + (s1 - s0) * (i + 1) / ns;
+      const ua = u0 + (u1 - u0) * j / nu;
+      const ub = u0 + (u1 - u0) * (j + 1) / nu;
+      const p00 = surface(sa, ua, side);
+      const p10 = surface(sb, ua, side);
+      const p11 = surface(sb, ub, side);
+      const p01 = surface(sa, ub, side);
+      if (shift) { p00.add(shift); p10.add(shift); p11.add(shift); p01.add(shift); }
+      pushTri(list, p00, p01, p11, side);
+      pushTri(list, p00, p11, p10, side);
+    }
+  }
+}
+
+function emitSkirt(list, s0, s1, u0, u1, side, depth) {
+  const n = 16;
+  function edge(samples) {
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i], b = samples[i + 1];
+      const ai = a.clone(); ai.x -= side * depth;
+      const bi = b.clone(); bi.x -= side * depth;
+      pushTri(list, a, ai, bi, side);
+      pushTri(list, a, bi, b, side);
+    }
+  }
+  const bottom = [], top = [], front = [], back = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    bottom.push(surface(lerp(s0, s1, t), u0, side));
+    top.push(surface(lerp(s0, s1, t), u1, side));
+    front.push(surface(s1, lerp(u0, u1, t), side));
+    back.push(surface(s0, lerp(u0, u1, t), side));
+  }
+  edge(bottom); edge(top); edge(front); edge(back);
+}
+
 function buildCar(materials) {
-  const buckets = {};
-  const push = (name, a, b, c) => {
-    (buckets[name] || (buckets[name] = [])).push(a, b, c);
-  };
+  const body = [];
+  const glass = [];
   for (let si = 0; si < NS; si++) {
     for (let ui = 0; ui < NU; ui++) {
       for (const side of [1, -1]) {
         const s0 = si / NS, s1 = (si + 1) / NS;
         const u0 = ui / NU, u1 = (ui + 1) / NU;
-        const c00 = clipArch(surface(s0, u0, side));
-        const c10 = clipArch(surface(s1, u0, side));
-        const c11 = clipArch(surface(s1, u1, side));
-        const c01 = clipArch(surface(s0, u1, side));
-        if (c00.inside && c10.inside && c11.inside && c01.inside) continue;
-        let p00 = c00.v, p10 = c10.v, p11 = c11.v, p01 = c01.v;
-        const mid = p00.clone().add(p10).add(p11).add(p01).multiplyScalar(0.25);
-        const name = region((s0 + s1) / 2, (u0 + u1) / 2, mid.x, mid.y, mid.z);
-        if (name === 'hole') continue;
-        if (name === 'glass' || name === 'doorGlass') {
-          p00 = pullIn(p00, 0.01);
-          p10 = pullIn(p10, 0.01);
-          p11 = pullIn(p11, 0.01);
-          p01 = pullIn(p01, 0.01);
+        const sm = (s0 + s1) / 2, um = (u0 + u1) / 2;
+        if (sm < 0.02 || sm > 0.975) continue;
+        const mid = surface(sm, um, side);
+        if (inArch(mid.x, mid.y, mid.z)) continue;
+        if (inRect(sm, um, DOOR)) continue;
+        if (inRect(sm, um, TRUNK)) continue;
+        const pts = [surface(s0, u0, side), surface(s1, u0, side), surface(s1, u1, side), surface(s0, u1, side)];
+        const dest = inRect(sm, um, WIND) ? glass : body;
+        if (dest === glass) {
+          for (let k = 0; k < 4; k++) pts[k] = pullIn(pts[k], 0.008);
         }
-        const key = (name === 'door' || name === 'doorGlass') ? name + ':' + side : name;
-        if (side > 0) {
-          push(key, p00, p01, p11);
-          push(key, p00, p11, p10);
-        } else {
-          push(key, p00, p11, p01);
-          push(key, p00, p10, p11);
-        }
-        if (name === 'door' || name === 'doorGlass') {
-          const i00 = pullIn(p00, 0.032), i01 = pullIn(p01, 0.032), i11 = pullIn(p11, 0.032), i10 = pullIn(p10, 0.032);
-          const ik = 'doorInner:' + side;
-          if (side > 0) {
-            push(ik, i00, i11, i01);
-            push(ik, i00, i10, i11);
-          } else {
-            push(ik, i00, i01, i11);
-            push(ik, i00, i11, i10);
-          }
-        }
+        pushTri(dest, pts[0], pts[3], pts[2], side);
+        pushTri(dest, pts[0], pts[2], pts[1], side);
       }
     }
   }
 
+  function cap(list, s, tip) {
+    const n = 28;
+    for (let i = 0; i < n; i++) {
+      const u0 = i / n, u1 = (i + 1) / n;
+      const a = surface(s, u0, 1), b = surface(s, u1, 1);
+      const c = surface(s, u0, -1), d = surface(s, u1, -1);
+      if (tip.z > 0) {
+        list.push(a, b, tip, c, tip, d);
+      } else {
+        list.push(a, tip, b, c, d, tip);
+      }
+    }
+  }
   const car = new THREE.Group();
-  const addFixed = (key, mat) => {
-    if (!buckets[key] || !buckets[key].length) return;
-    car.add(meshFrom(buckets[key], mat, true));
-  };
-  addFixed('body', materials.gold);
-  addFixed('sill', materials.black);
-  addFixed('nose', materials.black);
-  addFixed('bumper', materials.black);
-  addFixed('sail', materials.black);
-  addFixed('glass', materials.glass);
+  car.add(meshFrom(body, materials.gold));
+  if (glass.length) car.add(meshFrom(glass, materials.glass));
 
   function makeDoor(side) {
-    const hinge = surface(0.665, 0.56, side);
+    const hinge = surface(DOOR.s1, DOOR.u1, side);
     const axis = new THREE.Vector3(side * 0.75, -0.5, 0.25).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), axis);
     const qInv = q.clone().invert();
@@ -273,17 +284,17 @@ function buildCar(materials) {
     pivot.position.copy(hinge);
     pivot.userData.baseQ = q.clone();
     setSwing(pivot, 0);
-    const parts = [
-      ['door:' + side, materials.gold, true],
-      ['doorGlass:' + side, materials.glass, true],
-      ['doorInner:' + side, materials.inner, false]
-    ];
-    for (let i = 0; i < parts.length; i++) {
-      const key = parts[i][0], mat = parts[i][1], outward = parts[i][2];
-      if (!buckets[key] || !buckets[key].length) continue;
-      const m = meshFrom(buckets[key], mat, outward);
+    const skin = [], win = [], inner = [], skirt = [];
+    const midU = lerp(DOOR.u0, DOOR.u1, 0.48);
+    emitPatch(skin, DOOR.s0, DOOR.s1, DOOR.u0, midU, 18, 8, side, null);
+    emitPatch(win, DOOR.s0, DOOR.s1, midU, DOOR.u1, 18, 6, side, null);
+    emitPatch(inner, DOOR.s0, DOOR.s1, DOOR.u0, DOOR.u1, 14, 8, side, new THREE.Vector3(-side * 0.022, 0, 0));
+    emitSkirt(skirt, DOOR.s0, DOOR.s1, DOOR.u0, DOOR.u1, side, 0.022);
+    for (const pair of [[skin, materials.gold], [win, materials.glass], [inner, materials.inner], [skirt, materials.goldDeep]]) {
+      if (!pair[0].length) continue;
+      const m = meshFrom(pair[0], pair[1]);
       worldToLocal(m, hinge, qInv);
-      m.castShadow = key.indexOf('Glass') < 0;
+      m.castShadow = pair[1] !== materials.glass;
       pivot.add(m);
     }
     car.add(pivot);
@@ -293,16 +304,21 @@ function buildCar(materials) {
   const rightPivot = makeDoor(1);
   const leftPivot = makeDoor(-1);
 
-  const hingeT = surface(0.355, 0.90, 1);
+  const hingeT = surface(TRUNK.s1, 0.97, 1);
   hingeT.x = 0;
   const trunkPivot = new THREE.Group();
   trunkPivot.position.copy(hingeT);
   trunkPivot.userData.baseQ = new THREE.Quaternion();
-  if (buckets.trunk && buckets.trunk.length) {
-    const m = meshFrom(buckets.trunk, materials.gold, true);
-    worldToLocal(m, hingeT, new THREE.Quaternion());
-    trunkPivot.add(m);
-  }
+  const lid = [], lidIn = [];
+  emitPatch(lid, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 22, 12, 1, null);
+  emitPatch(lid, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 22, 12, -1, null);
+  emitPatch(lidIn, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 12, 8, 1, new THREE.Vector3(0, -0.02, 0.01));
+  emitPatch(lidIn, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 12, 8, -1, new THREE.Vector3(0, -0.02, 0.01));
+  const lidMesh = meshFrom(lid, materials.gold);
+  const lidInner = meshFrom(lidIn, materials.gold);
+  worldToLocal(lidMesh, hingeT, new THREE.Quaternion());
+  worldToLocal(lidInner, hingeT, new THREE.Quaternion());
+  trunkPivot.add(lidMesh, lidInner);
   car.add(trunkPivot);
 
   return { car, leftPivot, rightPivot, trunkPivot, trunkHinge: hingeT };
@@ -310,133 +326,60 @@ function buildCar(materials) {
 
 function addWheels(car, materials) {
   const spec = [
-    { side: 1, z: FRONT_Z, r: FRONT_R, w: 0.215, track: FRONT_TRACK },
-    { side: -1, z: FRONT_Z, r: FRONT_R, w: 0.215, track: FRONT_TRACK },
-    { side: 1, z: REAR_Z, r: REAR_R, w: 0.225, track: REAR_TRACK },
-    { side: -1, z: REAR_Z, r: REAR_R, w: 0.225, track: REAR_TRACK }
+    { side: 1, z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK },
+    { side: -1, z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK },
+    { side: 1, z: REAR_Z, r: REAR_R, track: REAR_TRACK },
+    { side: -1, z: REAR_Z, r: REAR_R, track: REAR_TRACK }
   ];
   for (let i = 0; i < spec.length; i++) {
     const s = spec[i];
     const g = new THREE.Group();
     g.position.set(s.side * s.track, s.r, s.z);
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(s.r - 0.03, 0.042, 10, 36), materials.rubber);
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(s.r - 0.025, 0.038, 12, 40), materials.rubber);
     tire.rotation.y = Math.PI / 2;
-    tire.castShadow = true;
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(s.r - 0.055, s.r - 0.055, 0.028, 36), materials.gold);
-    disc.rotation.z = Math.PI / 2;
-    const dish = new THREE.Mesh(new THREE.CylinderGeometry(s.r * 0.22, s.r * 0.30, 0.02, 28), materials.goldDeep);
-    dish.rotation.z = Math.PI / 2;
-    dish.position.x = s.side * 0.012;
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(s.r * 0.07, s.r * 0.07, 0.016, 16), materials.black);
-    cap.rotation.z = Math.PI / 2;
-    cap.position.x = s.side * 0.02;
-    g.add(tire, disc, dish, cap);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(s.r - 0.06, 40), materials.gold);
+    disc.rotation.y = s.side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    disc.position.x = s.side * 0.02;
+    const cap = new THREE.Mesh(new THREE.CircleGeometry(s.r * 0.16, 20), materials.black);
+    cap.rotation.y = s.side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    cap.position.x = s.side * 0.024;
+    g.add(tire, disc, cap);
     car.add(g);
   }
 }
 
-function barRibbon(points, up, mat) {
-  const tris = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    const a = points[i], b = points[i + 1];
-    const a2 = a.clone().add(up), b2 = b.clone().add(up);
-    tris.push(a, b, b2, a, b2, a2);
-  }
-  return meshFrom(tris, mat, false);
-}
-
 function addLights(car, trunkPivot, trunkHinge, materials) {
-  for (let i = 0; i < 18; i++) {
-    const t = (i + 0.5) / 18;
-    const x = (t - 0.5) * 1.28;
-    const wrap = Math.pow(Math.abs(t - 0.5) * 2, 2);
-    const s = 0.972 - 0.04 * wrap;
-    const bit = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.012, 0.02), materials.lamp);
-    bit.position.set(x, 0.52 - 0.03 * wrap, Z0 + s * LEN);
-    car.add(bit);
-  }
-
-  const intake = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.10, 0.04), materials.black);
-  intake.position.set(0, 0.40, Z0 + 0.985 * LEN);
-  car.add(intake);
-
-  const plate = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.12, 0.012, 2, 0.02), materials.plate);
-  plate.position.set(0, 0.36, Z0 + 0.992 * LEN);
-  car.add(plate);
-
-  /* Rear lamps live on the lid except the bumper lamps, which stay put. */
-  const qInv = new THREE.Quaternion();
-  function onLid(mesh) {
-    worldToLocal(mesh, trunkHinge, qInv);
-    trunkPivot.add(mesh);
-  }
-  const indirect = [];
-  for (let i = 0; i <= 22; i++) {
-    const t = i / 22;
-    const x = (t - 0.5) * 1.15;
-    const wrap = Math.pow(Math.abs(t - 0.5) * 2, 2);
-    indirect.push(new THREE.Vector3(x, 0.78, Z0 + (0.045 + 0.015 * wrap) * LEN));
-  }
-  onLid(barRibbon(indirect, new THREE.Vector3(0, 0.012, 0), materials.tailGlow));
-
-  for (const x of [-0.22, 0.22]) {
-    const a = new THREE.Vector3(x - 0.08, 0.96, Z0 + 0.055 * LEN);
-    const b = new THREE.Vector3(x + 0.08, 0.96, Z0 + 0.055 * LEN);
-    onLid(barRibbon([a, b], new THREE.Vector3(0, 0.012, 0), materials.brake));
-  }
-
-  for (const x of [-0.48, 0.48]) {
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.02), materials.brake);
-    lamp.position.set(x, 0.40, Z0 + 0.02 * LEN);
-    car.add(lamp);
-  }
-
-  const port = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.012, 20), materials.goldDeep);
-  port.rotation.x = Math.PI / 2;
-  port.position.set(-0.28, 0.46, Z0 + 0.012 * LEN);
-  car.add(port);
-
-  for (const side of [1, -1]) {
-    const cam = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.07, 4), materials.black);
-    cam.rotation.z = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    cam.rotation.y = 0.4;
-    const p = surface(0.74, 0.48, side);
-    cam.position.copy(p);
-    car.add(cam);
-  }
+  const nose = surface(0.94, 0.78, 1);
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.012, 0.008), materials.lamp);
+  bar.position.set(0, nose.y - 0.04, nose.z - 0.02);
+  car.add(bar);
 }
 
 function addCabin(car, materials) {
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.04, 1.15), materials.carpet);
-  floor.position.set(0, 0.38, 0.2);
-  const partition = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.62, 0.04), materials.inner);
-  partition.position.set(0, 0.68, -0.55);
-  const dash = new THREE.Mesh(new RoundedBoxGeometry(1.30, 0.28, 0.08, 2, 0.04), materials.inner);
-  dash.position.set(0, 0.62, 0.95);
-  const screen = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.26, 0.02, 2, 0.015), materials.screen);
-  screen.position.set(0, 0.78, 0.86);
-  screen.rotation.x = -0.15;
-  car.add(floor, partition, dash, screen);
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 0.85), materials.carpet);
+  floor.position.set(0, 0.40, 0.15);
+  const partition = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 0.03), materials.inner);
+  partition.position.set(0, 0.70, -0.28);
+  car.add(floor, partition);
 
-  for (const x of [-0.34, 0.34]) {
-    const cushion = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.12, 0.50, 3, 0.06), materials.seat);
-    cushion.position.set(x, 0.46, 0.22);
-    const back = new THREE.Mesh(new RoundedBoxGeometry(0.52, 0.42, 0.12, 3, 0.06), materials.seat);
-    back.position.set(x, 0.72, -0.02);
-    back.rotation.x = -0.28;
-    const pad = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.015, 0.22, 2, 0.01), materials.seatDeep);
-    pad.position.set(x, 0.53, 0.22);
-    car.add(cushion, back, pad);
+  for (const x of [-0.26, 0.26]) {
+    const cushion = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.10, 0.40, 2, 0.04), materials.seat);
+    cushion.position.set(x, 0.50, 0.12);
+    const back = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.36, 0.09, 2, 0.04), materials.seat);
+    back.position.set(x, 0.70, -0.06);
+    back.rotation.x = -0.22;
+    car.add(cushion, back);
   }
-  const arm = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.06, 0.28, 2, 0.03), materials.seatDeep);
-  arm.position.set(0, 0.56, 0.18);
-  car.add(arm);
 
-  const bay = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.02, 0.85), materials.carpet);
-  bay.position.set(0, 0.40, -1.15);
-  const bayBack = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.45, 0.02), materials.inner);
-  bayBack.position.set(0, 0.62, -1.55);
-  car.add(bay, bayBack);
+  const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.04, 0.8), materials.bay);
+  bayFloor.position.set(0, 0.52, -1.35);
+  const bayBack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.36, 0.04), materials.inner);
+  bayBack.position.set(0, 0.68, -1.72);
+  const bayL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 0.8), materials.inner);
+  bayL.position.set(-0.38, 0.66, -1.35);
+  const bayR = bayL.clone();
+  bayR.position.x = 0.38;
+  car.add(bayFloor, bayBack, bayL, bayR);
 }
 
 function shape(p) {
@@ -475,7 +418,7 @@ function boot() {
   pmrem.dispose();
 
   const gold = new THREE.MeshPhysicalMaterial({
-    color: 0xc4a15e, metalness: 0.82, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.15
+    color: 0xc6a45e, metalness: 0.72, roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.22, envMapIntensity: 1.05
   });
   const goldDeep = new THREE.MeshPhysicalMaterial({
     color: 0xa88b52, metalness: 0.7, roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.3
@@ -485,17 +428,18 @@ function boot() {
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x0c1216, metalness: 0.05, roughness: 0.06, transmission: 0.22, thickness: 0.02, transparent: true, opacity: 0.88, envMapIntensity: 1.2
   });
-  const inner = new THREE.MeshStandardMaterial({ color: 0x1a1814, roughness: 0.8, metalness: 0.05 });
-  const carpet = new THREE.MeshStandardMaterial({ color: 0x2a2722, roughness: 0.95 });
-  const seat = new THREE.MeshStandardMaterial({ color: 0xc8bfb2, roughness: 0.72, metalness: 0.02 });
-  const seatDeep = new THREE.MeshStandardMaterial({ color: 0xb3aa9e, roughness: 0.7 });
+  const inner = new THREE.MeshStandardMaterial({ color: 0x1c1916, roughness: 0.86, metalness: 0.04, side: THREE.DoubleSide });
+  const carpet = new THREE.MeshStandardMaterial({ color: 0x3a342c, roughness: 0.95, side: THREE.DoubleSide });
+  const bay = new THREE.MeshStandardMaterial({ color: 0x8a7968, roughness: 0.9, side: THREE.DoubleSide });
+  const seat = new THREE.MeshStandardMaterial({ color: 0x6e675f, roughness: 0.8, metalness: 0.02, side: THREE.DoubleSide });
+  const seatDeep = new THREE.MeshStandardMaterial({ color: 0x5c564e, roughness: 0.78, side: THREE.DoubleSide });
   const screen = new THREE.MeshStandardMaterial({ color: 0x07080a, roughness: 0.25, metalness: 0.4, emissive: 0x101820, emissiveIntensity: 0.4 });
   const lamp = new THREE.MeshStandardMaterial({ color: 0xfff6e8, emissive: 0xfff3df, emissiveIntensity: 2.2, roughness: 0.35 });
   const tailGlow = new THREE.MeshStandardMaterial({ color: 0x2a0c0c, emissive: 0x9a1c1c, emissiveIntensity: 0.7, roughness: 0.45 });
   const brake = new THREE.MeshStandardMaterial({ color: 0x3a0808, emissive: 0xff2c2c, emissiveIntensity: 1.3, roughness: 0.4 });
   const plate = new THREE.MeshStandardMaterial({ color: 0xd9d4cc, roughness: 0.55, metalness: 0.05 });
 
-  const materials = { gold, goldDeep, black, rubber, glass, inner, carpet, seat, seatDeep, screen, lamp, tailGlow, brake, plate };
+  const materials = { gold, goldDeep, black, rubber, glass, inner, carpet, bay, seat, seatDeep, screen, lamp, tailGlow, brake, plate };
   const built = buildCar(materials);
   addWheels(built.car, materials);
   addLights(built.car, built.trunkPivot, built.trunkHinge, materials);
