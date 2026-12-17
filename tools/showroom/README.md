@@ -17,6 +17,7 @@ Commit the updated bundle with the source files. Keep the license file alongside
 
 - Open the Cybercab link from the homepage on a desktop and a phone.
 - Start a drag on the car, including on a gold marker. Rotate a full turn and verify that dragging leaves the panels closed.
+- After a swipe, click or tap the gold plus on each door and the hatch. Verify each opens once and the gold minus closes it. Repeat with Tab and Enter.
 - Click or tap each door and the rear hatch directly, then on the raised panels to close them.
 - Use the buttons to open all three panels. Check the cabin, cargo bay, front and rear at different elevations.
 - Enter Cabin with a door open. Drag around the interior, switch between Seats and Dashboard, then return to Exterior and confirm the selected door and camera angle are preserved.

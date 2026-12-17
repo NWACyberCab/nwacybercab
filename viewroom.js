@@ -74,6 +74,7 @@ function init() {
   const clamp = (x, a, b) => Math.max(a, Math.min(x, b))
   const delta = (x) => Math.atan2(Math.sin(x), Math.cos(x))
   const pointers = new Map()
+  const handledPresses = new Map()
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(render)
   }
@@ -147,13 +148,17 @@ function init() {
     pin.className = 'cab-pin'
     pin.hidden = true
     pin.type = 'button'
-    pin.tabIndex = -1
     stage.appendChild(pin)
     pins[id] = pin
     update(id, 0)
     pin.dataset.panel = id
     pin.onclick = (e) => {
-      if (!e.detail) toggle(id)
+      // Touch browsers may send a delayed click after pointerup, or none
+      // at all. Ignore only the follow-up to a gesture we already handled.
+      const released = handledPresses.get(id)
+      handledPresses.delete(id)
+      if (e.detail && released !== undefined && e.timeStamp - released < 750) return
+      toggle(id)
     }
     $(id).onclick = () => toggle(id, true)
   }
@@ -234,12 +239,18 @@ function init() {
   }
   stage.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || (e.target !== canvas && !e.target.dataset.panel)) return
-    canvas.setPointerCapture(e.pointerId)
+    const panel = e.target.dataset.panel
+    handledPresses.delete(panel)
+    // Keep the press and release on the same element, including on touch.
+    // Capturing a button's pointer on the canvas can steal its native click.
+    if (e.isTrusted && e.target.setPointerCapture && !e.target.hasPointerCapture(e.pointerId))
+      e.target.setPointerCapture(e.pointerId)
     pointers.set(e.pointerId, {
       x: e.clientX,
       y: e.clientY,
       time: e.timeStamp,
-      panel: e.target.dataset.panel,
+      panel,
+      threshold: e.pointerType === 'touch' ? 12 : 6,
     })
     drag = pointers.size > 1
     aimYaw = yaw
@@ -247,19 +258,19 @@ function init() {
     velocity = 0
     canvas.style.cursor = 'grabbing'
   })
-  canvas.addEventListener('pointermove', (e) => {
+  stage.addEventListener('pointermove', (e) => {
     const prev = pointers.get(e.pointerId)
     if (!prev) {
-      if (e.pointerType === 'mouse' && !pointers.size)
+      if (e.target === canvas && e.pointerType === 'mouse' && !pointers.size)
         canvas.style.cursor = hit(e.clientX, e.clientY) ? 'pointer' : 'grab'
       return
     }
     const dx = e.clientX - prev.x,
       dy = e.clientY - prev.y
-    if (!drag && Math.hypot(dx, dy) < 6) return
+    if (!drag && Math.hypot(dx, dy) < prev.threshold) return
     drag = true
     const before = pointers.size === 2 ? dist() : 0
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, time: e.timeStamp })
+    Object.assign(prev, { x: e.clientX, y: e.clientY, time: e.timeStamp })
     if (before) {
       magnify(dist() / before)
       velocity = 0
@@ -275,9 +286,15 @@ function init() {
     const prev = pointers.get(e.pointerId)
     if (!prev) return
     pointers.delete(e.pointerId)
+    const tap =
+      !drag && e.type === 'pointerup' && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < prev.threshold
+    // Mouse buttons use their native click. Taps are handled on release
+    // even if the browser suppresses click after a swipe.
+    const handlePin = prev.panel && (e.pointerType !== 'mouse' || !tap)
+    if (handlePin) handledPresses.set(prev.panel, e.timeStamp)
     if (pointers.size) return
     canvas.style.cursor = 'grab'
-    if (!drag && e.type === 'pointerup' && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 7) {
+    if (tap && (handlePin || !prev.panel)) {
       const id = prev.panel || hit(e.clientX, e.clientY)
       if (id) toggle(id)
     }
@@ -286,7 +303,7 @@ function init() {
     schedule()
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-    canvas.addEventListener(type, finish)
+    stage.addEventListener(type, finish)
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -366,8 +383,12 @@ function init() {
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
     for (const id of ids) {
-      const pin = pins[id],
-        p = model.markers[id].getWorldPosition(new T.Vector3()).project(camera)
+      const pin = pins[id]
+      // Avoid detaching or moving a pressed button during a drag or pinch.
+      // Hiding it with display:none would cancel pointer capture.
+      pin.style.opacity = drag ? '0' : ''
+      if ([...pointers.values()].some((pointer) => pointer.panel === id)) continue
+      const p = model.markers[id].getWorldPosition(new T.Vector3()).project(camera)
       const x = ((p.x + 1) * w) / 2,
         y = ((1 - p.y) * h) / 2
       const facing = id === 'trunk' ? Math.sin(yaw) : (id === 'left' ? 1 : -1) * Math.cos(yaw)
@@ -379,7 +400,7 @@ function init() {
         x > w - 23 ||
         y < h * 0.22 ||
         y > h * 0.795 ||
-        pose[id] > 0
+        (pose[id] > 0 && pose[id] < 1)
       pin.style.transform = 'translate(' + (x - 22) + 'px,' + (y - 22) + 'px)'
     }
     loading.hidden = true
