@@ -70,100 +70,162 @@ function halfW(s) { return clamp(sample(WID, s), 0.04, HALF_W); }
 function bellyY(s) { return Math.max(CLEAR, sample(BELLY, s)); }
 
 /* u: 0 at the belly center, 1 at the roof center, passing the outside of the body. */
-function surface(s, u, side) {
+
+/* Control-cage body, Catmull-Clark smoothed. Wheel arches, the door, and the
+   trunk are holes in the cage, so subdivision rounds them instead of tearing a grid. */
+const ZS = [-2.08, -1.88, -1.68, -1.50, -1.36, -1.18, -0.92, -0.48, 0.00, 0.42, 0.82, 1.08, 1.26, 1.42, 1.58, 1.76, 1.98, 2.18];
+
+function sOf(z) { return (z - Z0) / LEN; }
+
+function cagePoint(z, j, side) {
+  const s = sOf(z);
   const hw = halfW(s);
-  const yTop = roofY(s);
-  const yBot = Math.min(bellyY(s), yTop - 0.08);
-  const peak = 0.46;
-  let x;
-  let y;
-  if (u <= peak) {
-    const k = u / peak;
-    const e = Math.sin(k * Math.PI / 2);
-    x = hw * Math.pow(e, 0.72);
-    y = lerp(yBot, lerp(yBot, yTop, 0.62), Math.pow(k, 0.9));
-  } else {
-    const k = (u - peak) / (1 - peak);
-    const e = Math.sin(k * Math.PI / 2);
-    const roofFrac = s > 0.68 ? lerp(0.62, 0.18, smoother((s - 0.68) / 0.28)) : 0.62;
-    x = hw * lerp(1, roofFrac, e);
-    y = lerp(lerp(yBot, yTop, 0.62), yTop, e);
+  const roof = roofY(s);
+  const belly = Math.min(bellyY(s), roof - 0.2);
+  let belt = Math.min(roof - 0.08, Math.max(belly + 0.35, 0.78 + 0.16 * Math.sin(clamp(s, 0, 1) * Math.PI)));
+  let rocker = belly + 0.06;
+  for (const w of [{ z: -1.36, r: 0.46, cy: REAR_R }, { z: 1.42, r: 0.40, cy: FRONT_R }]) {
+    const dz = z - w.z;
+    if (Math.abs(dz) < w.r) rocker = Math.max(rocker, w.cy + Math.sqrt(w.r * w.r - dz * dz));
   }
-  if (u < 0.04) x *= u / 0.04;
-  if (u > 0.96) x *= (1 - u) / 0.04;
-  if (s > 0.74 && s < 0.95 && u > 0.72) {
-    const k = Math.sin(Math.PI * (s - 0.74) / 0.21);
-    y += 0.014 * k * Math.exp(-((x * x) / 0.03));
-  }
-  return new THREE.Vector3(side < 0 ? -x : x, y, Z0 + s * LEN);
-}
-
-function inArch(x, y, z) {
-  if (Math.abs(x) < 0.50) return false;
-  const wheels = [
-    { z: FRONT_Z, y: FRONT_R, r: FRONT_R + 0.028 },
-    { z: REAR_Z, y: REAR_R, r: REAR_R + 0.022 }
+  if (belt < rocker + 0.12) belt = rocker + 0.12;
+  const xh = side === 0 ? 0 : hw;
+  const rows = [
+    [0, belly],
+    [xh * 0.55, belly + 0.015],
+    [xh * 0.96, rocker],
+    [xh * 0.99, lerp(rocker, belt, 0.55)],
+    [xh * 0.86, belt],
+    [xh * 0.48, lerp(belt, roof, 0.78)],
+    [0, roof]
   ];
-  for (let i = 0; i < wheels.length; i++) {
-    const w = wheels[i];
-    const dz = z - w.z, dy = y - w.y;
-    if (dz * dz + dy * dy < w.r * w.r) return true;
+  const [x, y] = rows[j];
+  return new THREE.Vector3(side < 0 ? -Math.abs(x) : Math.abs(x), y, z);
+}
+
+function facePart(i, j, side) {
+  const zm = (ZS[i] + ZS[i + 1]) / 2;
+  const rockerHigh = cagePoint(zm, 2, 1).y > 0.55;
+  if (j === 1 && rockerHigh) return null;
+  if (zm > -0.42 && zm < 1.02 && j >= 2 && j <= 4 && side !== 0) {
+    return (j >= 4 ? 'doorGlass' : 'door') + (side > 0 ? 'R' : 'L');
   }
-  return false;
+  if (zm < -0.88 && zm > -1.95 && j >= 4) return 'trunk';
+  if (zm > 1.18 && zm < 1.72 && j >= 5) return 'glass';
+  return 'body';
 }
 
-function inRect(s, u, r) {
-  return s >= r.s0 && s < r.s1 && u >= r.u0 && u < r.u1;
+function buildCage() {
+  const verts = [];
+  const key = (i, j, side) => {
+    const sj = (j === 0 || j === 6) ? 0 : side;
+    const id = i + ':' + j + ':' + sj;
+    return id;
+  };
+  const index = new Map();
+  function vid(i, j, side) {
+    const id = key(i, j, side);
+    if (!index.has(id)) {
+      index.set(id, verts.length);
+      verts.push(cagePoint(ZS[i], j, (j === 0 || j === 6) ? 0 : side));
+    }
+    return index.get(id);
+  }
+  const faces = [];
+  for (let i = 0; i < ZS.length - 1; i++) {
+    for (let j = 0; j < 6; j++) {
+      for (const side of [1, -1]) {
+        const part = facePart(i, j, side);
+        if (!part) continue;
+        const a = vid(i, j, side);
+        const b = vid(i + 1, j, side);
+        const c = vid(i + 1, j + 1, side);
+        const d = vid(i, j + 1, side);
+        const quad = side > 0 ? [a, d, c, b] : [a, b, c, d];
+        faces.push({ q: quad, part });
+      }
+    }
+  }
+  return { verts, faces };
 }
 
-function pullIn(p, amt) {
-  const c = new THREE.Vector3(0, 0.72, p.z * 0.15);
-  const d = c.sub(p);
-  const len = d.length();
-  if (len < 1e-5) return p.clone();
-  return p.clone().addScaledVector(d, amt / len);
+function subdivide(verts, faces) {
+  const facePts = faces.map(f => {
+    const p = new THREE.Vector3();
+    f.q.forEach(i => p.add(verts[i]));
+    return p.multiplyScalar(0.25);
+  });
+  const ekey = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
+  const edgeFaces = new Map();
+  faces.forEach((f, fi) => {
+    for (let k = 0; k < 4; k++) {
+      const key = ekey(f.q[k], f.q[(k + 1) % 4]);
+      if (!edgeFaces.has(key)) edgeFaces.set(key, []);
+      edgeFaces.get(key).push(fi);
+    }
+  });
+  const edgeIndex = new Map();
+  const edgePt = [];
+  for (const [key, fl] of edgeFaces) {
+    const [a, b] = key.split('_').map(Number);
+    const p = verts[a].clone().add(verts[b]);
+    if (fl.length === 2) p.add(facePts[fl[0]]).add(facePts[fl[1]]).multiplyScalar(0.25);
+    else p.multiplyScalar(0.5);
+    edgeIndex.set(key, edgePt.length);
+    edgePt.push(p);
+  }
+  const vFaces = verts.map(() => []);
+  const vNeigh = verts.map(() => []);
+  faces.forEach((f, fi) => f.q.forEach(i => vFaces[i].push(fi)));
+  for (const [key, fl] of edgeFaces) {
+    const [a, b] = key.split('_').map(Number);
+    vNeigh[a].push({ n: b, boundary: fl.length < 2 });
+    vNeigh[b].push({ n: a, boundary: fl.length < 2 });
+  }
+  const updated = verts.map((v, i) => {
+    const boundary = vNeigh[i].filter(e => e.boundary);
+    if (boundary.length === 2) {
+      return v.clone().multiplyScalar(0.75)
+        .add(verts[boundary[0].n].clone().multiplyScalar(0.125))
+        .add(verts[boundary[1].n].clone().multiplyScalar(0.125));
+    }
+    const n = vFaces[i].length;
+    if (!n) return v.clone();
+    const F = new THREE.Vector3();
+    vFaces[i].forEach(fi => F.add(facePts[fi]));
+    F.multiplyScalar(1 / n);
+    const R = new THREE.Vector3();
+    vNeigh[i].forEach(e => R.add(verts[i].clone().add(verts[e.n]).multiplyScalar(0.5)));
+    R.multiplyScalar(1 / vNeigh[i].length);
+    return F.add(R.multiplyScalar(2)).add(v.clone().multiplyScalar(n - 2)).multiplyScalar(1 / n);
+  });
+  const base = updated.length;
+  const all = updated.concat(facePts, edgePt);
+  const next = [];
+  faces.forEach((f, fi) => {
+    const fp = base + fi;
+    for (let k = 0; k < 4; k++) {
+      const v = f.q[k];
+      const vn = f.q[(k + 1) % 4];
+      const vp = f.q[(k + 3) % 4];
+      next.push({
+        q: [fp, base + facePts.length + edgeIndex.get(ekey(vp, v)), v, base + facePts.length + edgeIndex.get(ekey(v, vn))],
+        part: f.part
+      });
+    }
+  });
+  return { verts: all, faces: next };
 }
 
-function trisToGeo(tris) {
+function meshFrom(tris, material) {
   const arr = new Float32Array(tris.length * 3);
   for (let i = 0; i < tris.length; i++) {
     arr[i * 3] = tris[i].x;
     arr[i * 3 + 1] = tris[i].y;
     arr[i * 3 + 2] = tris[i].z;
   }
-  const g = new THREE.BufferGeometry();
+  let g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  return g;
-}
-
-function ensureOutward(geo) {
-  const p = geo.attributes.position;
-  if (p.count < 3) return;
-  const center = new THREE.Vector3(0, 0.7, 0);
-  let score = 0;
-  const stride = Math.max(3, Math.floor(p.count / 36) * 3);
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  for (let i = 0; i + 2 < p.count; i += stride) {
-    a.fromBufferAttribute(p, i);
-    b.fromBufferAttribute(p, i + 1);
-    c.fromBufferAttribute(p, i + 2);
-    const n = b.sub(a).cross(c.sub(a));
-    a.fromBufferAttribute(p, i);
-    score += Math.sign(n.dot(a.sub(center)));
-  }
-  if (score < 0) {
-    for (let i = 0; i + 2 < p.count; i += 3) {
-      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-      p.setXYZ(i, p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2));
-      p.setXYZ(i + 2, x, y, z);
-    }
-    p.needsUpdate = true;
-  }
-  geo.computeVertexNormals();
-}
-
-function meshFrom(tris, material) {
-  let g = trisToGeo(tris);
   g = mergeVertices(g, 1e-4);
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, material);
@@ -177,211 +239,189 @@ function setSwing(pivot, angle) {
   pivot.quaternion.copy(pivot.userData.baseQ).multiply(swing);
 }
 
-function worldToLocal(mesh, hinge, qInv) {
-  const p = mesh.geometry.attributes.position;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).sub(hinge).applyQuaternion(qInv);
-    p.setXYZ(i, v.x, v.y, v.z);
-  }
-  p.needsUpdate = true;
-  mesh.geometry.computeVertexNormals();
+function meshFromQuads(verts, faces, material) {
+  const tris = [];
+  faces.forEach(f => {
+    const a = verts[f.q[0]], b = verts[f.q[1]], c = verts[f.q[2]], d = verts[f.q[3]];
+    tris.push(a, b, c, a, c, d);
+  });
+  return meshFrom(tris, material);
 }
 
-function pushTri(list, a, b, c, side) {
-  if (side > 0) list.push(a, b, c);
-  else list.push(a, c, b);
+function splitParts(level) {
+  const groups = {};
+  level.faces.forEach(f => {
+    (groups[f.part] || (groups[f.part] = [])).push(f);
+  });
+  return groups;
 }
 
-function emitPatch(list, s0, s1, u0, u1, ns, nu, side, shift) {
-  for (let i = 0; i < ns; i++) {
-    for (let j = 0; j < nu; j++) {
-      const sa = s0 + (s1 - s0) * i / ns;
-      const sb = s0 + (s1 - s0) * (i + 1) / ns;
-      const ua = u0 + (u1 - u0) * j / nu;
-      const ub = u0 + (u1 - u0) * (j + 1) / nu;
-      const p00 = surface(sa, ua, side);
-      const p10 = surface(sb, ua, side);
-      const p11 = surface(sb, ub, side);
-      const p01 = surface(sa, ub, side);
-      if (shift) { p00.add(shift); p10.add(shift); p11.add(shift); p01.add(shift); }
-      pushTri(list, p00, p01, p11, side);
-      pushTri(list, p00, p11, p10, side);
+function partVerts(verts, faces) {
+  const map = new Map();
+  const outV = [];
+  const outF = [];
+  faces.forEach(f => {
+    const q = f.q.map(i => {
+      if (!map.has(i)) { map.set(i, outV.length); outV.push(verts[i].clone()); }
+      return map.get(i);
+    });
+    outF.push({ q });
+  });
+  return { verts: outV, faces: outF };
+}
+
+function hingeFrom(verts, pick) {
+  let best = null;
+  verts.forEach(v => { if (!best || pick(v, best)) best = v.clone(); });
+  return best || new THREE.Vector3();
+}
+
+function attachPart(pivot, verts, faces, material, hinge) {
+  if (!faces.length) return;
+  const local = verts.map(v => v.clone().sub(hinge));
+  const m = meshFromQuads(local, faces.map(f => ({ q: f.q })), material);
+  pivot.add(m);
+}
+
+function relax(verts, faces) {
+  const boundary = new Set();
+  const ef = new Map();
+  const ekey = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
+  faces.forEach(f => {
+    for (let k = 0; k < 4; k++) {
+      const key = ekey(f.q[k], f.q[(k + 1) % 4]);
+      ef.set(key, (ef.get(key) || 0) + 1);
     }
+  });
+  for (const [key, n] of ef) {
+    if (n < 2) key.split('_').forEach(id => boundary.add(Number(id)));
   }
-}
-
-function emitSkirt(list, s0, s1, u0, u1, side, depth) {
-  const n = 16;
-  function edge(samples) {
-    for (let i = 0; i < samples.length - 1; i++) {
-      const a = samples[i], b = samples[i + 1];
-      const ai = a.clone(); ai.x -= side * depth;
-      const bi = b.clone(); bi.x -= side * depth;
-      pushTri(list, a, ai, bi, side);
-      pushTri(list, a, bi, b, side);
-    }
+  let cur = verts.map(v => v.clone());
+  for (let iter = 0; iter < 6; iter++) {
+    const acc = cur.map(() => new THREE.Vector3());
+    const cnt = cur.map(() => 0);
+    faces.forEach(f => {
+      for (let k = 0; k < 4; k++) {
+        const a = f.q[k], b = f.q[(k + 1) % 4];
+        acc[a].add(cur[b]); cnt[a]++;
+        acc[b].add(cur[a]); cnt[b]++;
+      }
+    });
+    cur = cur.map((v, i) => {
+      if (boundary.has(i) || !cnt[i]) return v;
+      return v.clone().lerp(acc[i].multiplyScalar(1 / cnt[i]), 0.5);
+    });
   }
-  const bottom = [], top = [], front = [], back = [];
-  for (let i = 0; i <= n; i++) {
-    const t = i / n;
-    bottom.push(surface(lerp(s0, s1, t), u0, side));
-    top.push(surface(lerp(s0, s1, t), u1, side));
-    front.push(surface(s1, lerp(u0, u1, t), side));
-    back.push(surface(s0, lerp(u0, u1, t), side));
-  }
-  edge(bottom); edge(top); edge(front); edge(back);
+  return cur;
 }
 
 function buildCar(materials) {
-  const body = [];
-  const glass = [];
-  for (let si = 0; si < NS; si++) {
-    for (let ui = 0; ui < NU; ui++) {
-      for (const side of [1, -1]) {
-        const s0 = si / NS, s1 = (si + 1) / NS;
-        const u0 = ui / NU, u1 = (ui + 1) / NU;
-        const sm = (s0 + s1) / 2, um = (u0 + u1) / 2;
-        if (sm < 0.02 || sm > 0.975) continue;
-        const mid = surface(sm, um, side);
-        if (inArch(mid.x, mid.y, mid.z)) continue;
-        if (inRect(sm, um, DOOR)) continue;
-        if (inRect(sm, um, TRUNK)) continue;
-        const pts = [surface(s0, u0, side), surface(s1, u0, side), surface(s1, u1, side), surface(s0, u1, side)];
-        const dest = inRect(sm, um, WIND) ? glass : body;
-        if (dest === glass) {
-          for (let k = 0; k < 4; k++) pts[k] = pullIn(pts[k], 0.008);
-        }
-        pushTri(dest, pts[0], pts[3], pts[2], side);
-        pushTri(dest, pts[0], pts[2], pts[1], side);
-      }
-    }
-  }
-
-  function cap(list, s, tip) {
-    const n = 28;
-    for (let i = 0; i < n; i++) {
-      const u0 = i / n, u1 = (i + 1) / n;
-      const a = surface(s, u0, 1), b = surface(s, u1, 1);
-      const c = surface(s, u0, -1), d = surface(s, u1, -1);
-      if (tip.z > 0) {
-        list.push(a, b, tip, c, tip, d);
-      } else {
-        list.push(a, tip, b, c, d, tip);
-      }
-    }
-  }
+  let level = buildCage();
+  level = { verts: relax(level.verts, level.faces), faces: level.faces };
+  const groups = splitParts(level);
   const car = new THREE.Group();
-  car.add(meshFrom(body, materials.gold));
-  if (glass.length) car.add(meshFrom(glass, materials.glass));
 
-  function makeDoor(side) {
-    const hinge = surface(DOOR.s1, DOOR.u1, side);
-    const axis = new THREE.Vector3(side * 0.75, -0.5, 0.25).normalize();
+  function addFixed(part, mat) {
+    const faces = groups[part] || [];
+    if (!faces.length) return;
+    car.add(meshFromQuads(level.verts, faces, mat));
+  }
+  addFixed('body', materials.gold);
+  addFixed('glass', materials.glass);
+
+  function makeDoor(side, partGold, partGlass) {
+    const goldF = groups[partGold] || [];
+    const glassF = groups[partGlass] || [];
+    const gold = partVerts(level.verts, goldF);
+    const win = partVerts(level.verts, glassF);
+    const all = gold.verts.concat(win.verts);
+    let hinge = new THREE.Vector3();
+    let n = 0;
+    all.forEach(v => {
+      const front = side > 0 ? v.x : -v.x;
+      if (v.z > 0.7 && v.y > 0.7 && front > 0.2) { hinge.add(v); n++; }
+    });
+    if (n) hinge.multiplyScalar(1 / n);
+    else hinge = hingeFrom(all, (v, b) => v.z > b.z);
+    const axis = new THREE.Vector3(side * 0.62, -0.45, 0.65).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), axis);
-    const qInv = q.clone().invert();
     const pivot = new THREE.Group();
     pivot.position.copy(hinge);
-    pivot.userData.baseQ = q.clone();
+    pivot.userData.baseQ = q;
     setSwing(pivot, 0);
-    const skin = [], win = [], inner = [], skirt = [];
-    const midU = lerp(DOOR.u0, DOOR.u1, 0.48);
-    emitPatch(skin, DOOR.s0, DOOR.s1, DOOR.u0, midU, 18, 8, side, null);
-    emitPatch(win, DOOR.s0, DOOR.s1, midU, DOOR.u1, 18, 6, side, null);
-    emitPatch(inner, DOOR.s0, DOOR.s1, DOOR.u0, DOOR.u1, 14, 8, side, new THREE.Vector3(-side * 0.022, 0, 0));
-    emitSkirt(skirt, DOOR.s0, DOOR.s1, DOOR.u0, DOOR.u1, side, 0.022);
-    for (const pair of [[skin, materials.gold], [win, materials.glass], [inner, materials.inner], [skirt, materials.goldDeep]]) {
-      if (!pair[0].length) continue;
-      const m = meshFrom(pair[0], pair[1]);
-      worldToLocal(m, hinge, qInv);
-      m.castShadow = pair[1] !== materials.glass;
+    const qInv = q.clone().invert();
+    [gold, win].forEach((part, idx) => {
+      if (!part.faces.length) return;
+      const moved = part.verts.map(v => v.clone().sub(hinge).applyQuaternion(qInv));
+      const m = meshFromQuads(moved, part.faces, idx ? materials.glass : materials.gold);
+      m.castShadow = !idx;
       pivot.add(m);
-    }
+    });
     car.add(pivot);
     return pivot;
   }
 
-  const rightPivot = makeDoor(1);
-  const leftPivot = makeDoor(-1);
+  const rightPivot = makeDoor(1, 'doorR', 'doorGlassR');
+  const leftPivot = makeDoor(-1, 'doorL', 'doorGlassL');
 
-  const hingeT = surface(TRUNK.s1, 0.97, 1);
+  const trunkF = groups.trunk || [];
+  const trunk = partVerts(level.verts, trunkF);
+  let hingeT = new THREE.Vector3();
+  const frontEdge = trunk.verts.filter(v => v.z > -1.05);
+  const pool = frontEdge.length ? frontEdge : trunk.verts;
+  pool.forEach(v => hingeT.add(v));
+  if (pool.length) hingeT.multiplyScalar(1 / pool.length);
   hingeT.x = 0;
   const trunkPivot = new THREE.Group();
   trunkPivot.position.copy(hingeT);
   trunkPivot.userData.baseQ = new THREE.Quaternion();
-  const lid = [], lidIn = [];
-  emitPatch(lid, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 22, 12, 1, null);
-  emitPatch(lid, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 22, 12, -1, null);
-  emitPatch(lidIn, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 12, 8, 1, new THREE.Vector3(0, -0.02, 0.01));
-  emitPatch(lidIn, TRUNK.s0, TRUNK.s1, TRUNK.u0, TRUNK.u1, 12, 8, -1, new THREE.Vector3(0, -0.02, 0.01));
-  const lidMesh = meshFrom(lid, materials.gold);
-  const lidInner = meshFrom(lidIn, materials.gold);
-  worldToLocal(lidMesh, hingeT, new THREE.Quaternion());
-  worldToLocal(lidInner, hingeT, new THREE.Quaternion());
-  trunkPivot.add(lidMesh, lidInner);
+  if (trunk.faces.length) {
+    const moved = trunk.verts.map(v => v.clone().sub(hingeT));
+    trunkPivot.add(meshFromQuads(moved, trunk.faces, materials.gold));
+  }
   car.add(trunkPivot);
-
   return { car, leftPivot, rightPivot, trunkPivot, trunkHinge: hingeT };
 }
 
 function addWheels(car, materials) {
-  const spec = [
-    { side: 1, z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK },
-    { side: -1, z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK },
-    { side: 1, z: REAR_Z, r: REAR_R, track: REAR_TRACK },
-    { side: -1, z: REAR_Z, r: REAR_R, track: REAR_TRACK }
-  ];
-  for (let i = 0; i < spec.length; i++) {
-    const s = spec[i];
-    const g = new THREE.Group();
-    g.position.set(s.side * s.track, s.r, s.z);
-    const tire = new THREE.Mesh(new THREE.TorusGeometry(s.r - 0.025, 0.038, 12, 40), materials.rubber);
-    tire.rotation.y = Math.PI / 2;
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(s.r - 0.06, 40), materials.gold);
-    disc.rotation.y = s.side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    disc.position.x = s.side * 0.02;
-    const cap = new THREE.Mesh(new THREE.CircleGeometry(s.r * 0.16, 20), materials.black);
-    cap.rotation.y = s.side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    cap.position.x = s.side * 0.024;
-    g.add(tire, disc, cap);
-    car.add(g);
-  }
+  [{ z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK }, { z: REAR_Z, r: REAR_R, track: REAR_TRACK }].forEach(spec => {
+    for (const side of [1, -1]) {
+      const g = new THREE.Group();
+      g.position.set(side * spec.track, spec.r, spec.z);
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(spec.r * 0.92, spec.r * 0.11, 16, 48), materials.rubber);
+      tire.rotation.y = Math.PI / 2;
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(spec.r * 0.78, 48), materials.gold);
+      disc.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      disc.position.x = side * spec.r * 0.12;
+      const cap = new THREE.Mesh(new THREE.CircleGeometry(spec.r * 0.16, 24), materials.black);
+      cap.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+      cap.position.x = side * spec.r * 0.13;
+      g.add(tire, disc, cap);
+      car.add(g);
+    }
+  });
 }
 
-function addLights(car, trunkPivot, trunkHinge, materials) {
-  const nose = surface(0.94, 0.78, 1);
-  const bar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.012, 0.008), materials.lamp);
-  bar.position.set(0, nose.y - 0.04, nose.z - 0.02);
-  car.add(bar);
-}
+function addLights() {}
 
 function addCabin(car, materials) {
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 0.85), materials.carpet);
-  floor.position.set(0, 0.40, 0.15);
-  const partition = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.55, 0.03), materials.inner);
-  partition.position.set(0, 0.70, -0.28);
-  car.add(floor, partition);
-
-  for (const x of [-0.26, 0.26]) {
-    const cushion = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.10, 0.40, 2, 0.04), materials.seat);
-    cushion.position.set(x, 0.50, 0.12);
-    const back = new THREE.Mesh(new RoundedBoxGeometry(0.38, 0.36, 0.09, 2, 0.04), materials.seat);
-    back.position.set(x, 0.70, -0.06);
-    back.rotation.x = -0.22;
+  for (const x of [-0.28, 0.28]) {
+    const cushion = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.1, 0.42, 3, 0.04), materials.seat);
+    cushion.position.set(x, 0.50, 0.15);
+    const back = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.38, 0.1, 3, 0.04), materials.seat);
+    back.position.set(x, 0.72, -0.05);
+    back.rotation.x = -0.35;
     car.add(cushion, back);
   }
-
-  const bayFloor = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.04, 0.8), materials.bay);
-  bayFloor.position.set(0, 0.52, -1.35);
-  const bayBack = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.36, 0.04), materials.inner);
-  bayBack.position.set(0, 0.68, -1.72);
-  const bayL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 0.8), materials.inner);
-  bayL.position.set(-0.38, 0.66, -1.35);
-  const bayR = bayL.clone();
-  bayR.position.x = 0.38;
-  car.add(bayFloor, bayBack, bayL, bayR);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.55, 0.04), materials.inner);
+  wall.position.set(0, 0.72, -0.35);
+  car.add(wall);
+  const bay = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 0.7), materials.bay);
+  bay.position.set(0, 0.58, -1.45);
+  const bayBack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.42, 0.04), materials.inner);
+  bayBack.position.set(0, 0.76, -1.78);
+  car.add(bay, bayBack);
 }
-
 function shape(p) {
   const e = 0.12;
   const c = 1 / 0.88;
