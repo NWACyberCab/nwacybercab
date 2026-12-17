@@ -27,13 +27,15 @@ function swing(name, phase) {
 function asGlass(mat) {
   const phys = new THREE.MeshPhysicalMaterial({
     name: (mat && mat.name) || 'Glass',
-    color: new THREE.Color(0x344048),
+    color: new THREE.Color(0x1c2830),
     metalness: 0,
     roughness: 0.06,
-    transmission: 0.78,
-    thickness: 0.018,
+    transmission: 0.55,
+    thickness: 0.02,
     ior: 1.5,
+    opacity: 0.52,
     transparent: true,
+    depthWrite: false,
     side: THREE.DoubleSide,
     envMapIntensity: 1.15
   });
@@ -53,6 +55,7 @@ function tuneMaterials(root) {
         return asGlass(mat);
       }
       mat.envMapIntensity = 1.15;
+      mat.side = THREE.DoubleSide;
       if (mat.name === 'Rubber' || (mat.roughness > 0.9 && mat.metalness === 0 && mat.color && mat.color.r < 0.05)) {
         mat.color.set(0x111111);
       }
@@ -151,8 +154,8 @@ function boot() {
 
   const target = new THREE.Vector3(0, 0.64, 0.02);
   const camera = new THREE.PerspectiveCamera(28, 1, 0.08, 50);
-  const DEFAULT_YAW = -35 * Math.PI / 180;
-  const DEFAULT_POLAR = 1.15;
+  const DEFAULT_YAW = -58 * Math.PI / 180;
+  const DEFAULT_POLAR = 1.04;
   const MIN_POLAR = 0.45;
   const MAX_POLAR = 1.35;
   const DEFAULT_DIST = 7.8;

@@ -19,44 +19,45 @@ os.makedirs(os.path.dirname(GLB_PATH), exist_ok=True)
 os.makedirs(PREVIEW, exist_ok=True)
 
 # z forward (nose +), y up, x to the right. Blender gets B().
-# z, roof, belly, half-width. Kept taut. Gold and the canopy carry the pebble read.
+# z, roof, belly, half-width. Short nose, low roof, wide hips. Fender
+# roof stays well above the wheel-arch top so the cut cannot tear through.
 STATIONS = [
-    (-2.12, 0.78, 0.40, 0.48),
-    (-1.86, 0.98, 0.26, 0.64),
-    (-1.52, 1.14, 0.17, 0.73),
-    (-1.14, 1.26, 0.155, 0.78),
-    (-0.70, 1.35, 0.15, 0.83),
-    (-0.22, 1.40, 0.15, 0.86),
-    (0.16, 1.405, 0.15, 0.872),
-    (0.50, 1.36, 0.15, 0.878),
-    (0.70, 1.16, 0.15, 0.880),
-    (0.96, 0.88, 0.152, 0.878),
-    (1.26, 0.84, 0.155, 0.868),
-    (1.54, 0.86, 0.16, 0.848),
-    (1.82, 0.74, 0.22, 0.70),
-    (2.04, 0.62, 0.30, 0.52),
-    (2.20, 0.52, 0.38, 0.34),
+    (-1.88, 0.68, 0.36, 0.54),
+    (-1.64, 0.90, 0.20, 0.74),
+    (-1.32, 1.06, 0.16, 0.84),
+    (-0.96, 1.18, 0.15, 0.92),
+    (-0.52, 1.26, 0.15, 0.96),
+    (-0.04, 1.28, 0.15, 0.97),
+    (0.30, 1.22, 0.15, 0.97),
+    (0.50, 1.04, 0.15, 0.96),
+    (0.68, 0.90, 0.155, 0.95),
+    (0.92, 0.98, 0.16, 0.94),
+    (1.14, 1.00, 0.17, 0.90),
+    (1.34, 0.86, 0.20, 0.78),
+    (1.52, 0.66, 0.28, 0.56),
+    (1.66, 0.50, 0.36, 0.32),
 ]
 
-# name, z, tire radius, arch radius. Rear is larger and sits inboard.
+# name, z, tire radius, arch radius. Front arch top is about 0.70; the
+# fender roof above that wheel is about 1.00.
 WHEELS = (
-    ("F", 1.50, 0.330, 0.372),
-    ("R", -1.18, 0.372, 0.418),
+    ("F", 0.98, 0.320, 0.340),
+    ("R", -0.86, 0.360, 0.390),
 )
 TIRE_DROP = 0.02
 
 # Side-view shut lines, (z, y). The door front edge is the dihedral hinge.
 DOOR_ZY = (
-    (1.00, 0.42),
+    (0.78, 0.42),
     (0.02, 0.40),
-    (0.02, 1.08),
-    (0.52, 1.10),
+    (0.02, 1.06),
+    (0.46, 1.08),
 )
 WINDOW_ZY = (
-    (0.84, 0.70),
-    (0.14, 0.68),
-    (0.14, 1.02),
-    (0.46, 1.04),
+    (0.64, 0.68),
+    (0.12, 0.66),
+    (0.12, 0.98),
+    (0.38, 1.00),
 )
 
 # Half-section fractions: (x / half_width, y within belly..roof). Flat roof, flat side, round corners.
@@ -259,6 +260,79 @@ def face_info(face):
     return x, y, z, nx, ny, nz
 
 
+def paint_shell(obj):
+    """Mark door, canopy, trunk, and trim on the cage so subdivision keeps clean edges."""
+    names = ["Gold", "Glass", "Black", "DoorGold", "DoorGlass", "Trunk"]
+    by_name = {mat.name: i for i, mat in enumerate(obj.data.materials)}
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    counts = {}
+    for face in bm.faces:
+        x, y, z, nx, ny, nz = face_info(face)
+        kind = "Gold"
+        side = abs(nx) > 0.42 and abs(x) > 0.48 and -0.30 < z < 0.58 and 0.34 < y < 1.10
+        if side:
+            kind = "DoorGlass" if y > 0.72 else "DoorGold"
+        elif z < -1.28 and y > 0.50 and ny > 0.05:
+            kind = "Trunk"
+        elif y > 0.70 and -0.45 < z < 1.18 and abs(x) < 0.92 and (ny > 0.22 or abs(nx) > 0.28):
+            kind = "Glass"
+        elif (abs(x) < 0.42 and y < 0.30) or (z > 1.48 and y < 0.42) or (z < -1.55 and y < 0.46 and abs(x) < 0.55):
+            kind = "Black"
+        face.material_index = by_name[kind]
+        counts[kind] = counts.get(kind, 0) + 1
+    bm.to_mesh(obj.data)
+    bm.free()
+    print("paint", counts)
+
+
+def peel(obj, names, new_name, side=0.0):
+    """Lift faces off the shell. The boundary stays the subdivided cage edge."""
+    slots = [m.name if m else "" for m in obj.data.materials]
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    chosen = []
+    for face in bm.faces:
+        name = slots[face.material_index] if face.material_index < len(slots) else ""
+        if name not in names:
+            continue
+        x, y, z, nx, ny, nz = face_info(face)
+        if side and x * side < 0.02:
+            continue
+        chosen.append(face)
+    if len(chosen) < 4:
+        bm.free()
+        print("peel missed", new_name, len(chosen))
+        return None
+    out = bmesh.new()
+    vmap = {}
+    for face in chosen:
+        verts = []
+        for vert in face.verts:
+            nv = vmap.get(vert.index)
+            if nv is None:
+                nv = out.verts.new(vert.co)
+                vmap[vert.index] = nv
+            verts.append(nv)
+        nf = out.faces.new(verts)
+        nf.material_index = face.material_index
+        nf.smooth = True
+    bmesh.ops.delete(bm, geom=chosen, context="FACES")
+    loose = [v for v in bm.verts if not v.link_faces]
+    if loose:
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    bm.to_mesh(obj.data)
+    obj.data.update()
+    bm.free()
+    piece = finish_mesh(new_name, out, list(obj.data.materials))
+    print("peel", new_name, len(piece.data.polygons))
+    return piece
+
+
 def hull_cutter(points):
     """Closed convex cutter. points are model-space (x, y, z). Not part of the export."""
     mesh = bpy.data.meshes.new("cutter")
@@ -381,8 +455,8 @@ def slab_points(x0, x1, y0, y1, z0, z1):
 
 def windshield_points():
     """Thick slab lying on the steep windshield, narrower than the A-pillars."""
-    header = Vector((0.52, 1.34, 0.0))
-    cowl = Vector((1.02, 0.84, 0.0))
+    header = Vector((0.42, 1.22, 0.0))
+    cowl = Vector((0.78, 0.80, 0.0))
     tangent = cowl - header
     normal = Vector((tangent.y, -tangent.x, 0.0)).normalized()
     if normal.y < 0.0:
@@ -485,7 +559,7 @@ def solidify(obj, thickness, inner_mat, skip_names=("Glass",)):
     mod.thickness = thickness
     mod.offset = -1.0
     mod.use_rim = True
-    mod.use_even_offset = True
+    mod.use_even_offset = False
     apply_mods(obj)
     if obj.data.materials.find(inner_mat.name) < 0:
         obj.data.materials.append(inner_mat)
@@ -522,7 +596,8 @@ def inset_along_normal(obj, dist):
 def empty(name, loc):
     obj = bpy.data.objects.new(name, None)
     obj.empty_display_type = "PLAIN_AXES"
-    obj.empty_display_size = 0.15
+    obj.empty_display_size = 0.01
+    obj.hide_render = True
     obj.location = Vector(B(*loc))
     return link_obj(obj)
 
@@ -586,102 +661,50 @@ def choose_rotation(pivot, axis, sample, want_outward_side):
     return best[1], best[2]
 
 
-def apply_world(obj):
-    """Bake the world transform into the mesh and clear parent, location, and rotation."""
-    bpy.context.view_layer.update()
-    mw = obj.matrix_world.copy()
-    if obj.parent is not None:
-        obj.parent = None
-        obj.matrix_world = mw
-        bpy.context.view_layer.update()
-        mw = obj.matrix_world.copy()
-    for vert in obj.data.vertices:
-        vert.co = mw @ vert.co
-    obj.rotation_mode = "QUATERNION"
-    obj.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
-    obj.matrix_world = Matrix.Identity(4)
-    bpy.context.view_layer.update()
-
-
-def rebase_to_point(obj, corner_b):
-    """Put corner_b at the object origin. World positions stay put. No rotation."""
-    bpy.context.view_layer.update()
-    mw = obj.matrix_world.copy()
-    if obj.parent is not None:
-        parent = obj.parent
-        obj.parent = None
-        obj.matrix_world = mw
-        bpy.context.view_layer.update()
-        mw = obj.matrix_world.copy()
-        parent = parent  # kept only so the caller can reparent
-    for vert in obj.data.vertices:
-        vert.co = mw @ vert.co - corner_b
-    obj.rotation_mode = "QUATERNION"
-    obj.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
-    obj.matrix_world = Matrix.Translation(corner_b)
-    bpy.context.view_layer.update()
+def door_panel_area(obj):
+    return sum(poly.area for poly in obj.data.polygons)
 
 
 def door_hinge_setup(obj, side):
-    """Roll the panel about world forward through the highest front vertex."""
+    """Parent the untouched panel to an empty. The mesh itself is not edited."""
+    area = door_panel_area(obj)
+    faces = len(obj.data.polygons)
     pts = [Vector(p) for p in world_verts(obj)]
+    # Top of the front corner: the high edge first, then the nose end of that edge.
     ymax = max(p.y for p in pts)
     top = [p for p in pts if p.y >= ymax - 0.04]
-    # Highest vertex on the front of that top edge, not the low nose of the cut.
     H = max(top, key=lambda p: p.z)
     zmin = min(p.z for p in pts)
     rear = [p for p in pts if p.z <= zmin + 0.08]
     rb = min(rear, key=lambda p: p.y)
     axis = Vector((0.0, 0.15, 1.0)).normalized()
-
-    def baked(sign):
-        rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
-        return H + rot @ (rb - H)
-
-    # Positive roll lifts the right door outboard. The left door is the mirror.
     sign = 1.0 if side > 0 else -1.0
-    opened = baked(sign)
+    rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
+    opened = H + rot @ (rb - H)
     if opened.y < rb.y:
         sign = -sign
-        opened = baked(sign)
+        rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
+        opened = H + rot @ (rb - H)
     lift = opened.y - rb.y
     outward = abs(opened.x) - abs(rb.x)
     print(
         "door",
         "L" if side < 0 else "R",
+        "faces", faces,
+        "area", round(area, 3),
         "H", tuple(round(c, 3) for c in H),
         "rear", tuple(round(c, 3) for c in rb),
         "open", tuple(round(c, 3) for c in opened),
         "dY", round(lift, 3),
         "dX", round(outward, 3),
-        "deg", round(sign * 110.0, 1),
     )
-    if lift < 0.40 or outward < 0.25:
+    if lift < 0.40:
         print("DOOR TEST FAILED")
         raise SystemExit(2)
+    if abs(door_panel_area(obj) - area) > 1e-4 or len(obj.data.polygons) != faces:
+        print("DOOR MESH CHANGED")
+        raise SystemExit(2)
     print("DOOR TEST PASSED")
-    kids = [child for child in list(obj.children) if child.type == "MESH"]
-    for kid in kids:
-        apply_world(kid)
-    apply_world(obj)
-    if kids:
-        bpy.ops.object.select_all(action="DESELECT")
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        for kid in kids:
-            kid.select_set(True)
-        bpy.ops.object.join()
-    corner_b = Vector(B(H.x, H.y, H.z))
-    rebase_to_point(obj, corner_b)
-    parked = world_verts(obj)
-    if parked:
-        print(
-            "parked",
-            "L" if side < 0 else "R",
-            "y",
-            round(min(p[1] for p in parked), 3),
-            round(max(p[1] for p in parked), 3),
-        )
     return (H.x, H.y, H.z), axis, sign * math.radians(110.0)
 
 
@@ -876,7 +899,8 @@ def main():
     tail_m = make_mat("TailLamp", srgb(160, 28, 22), 0.0, 0.28, emission=srgb(220, 32, 24), emit=3.5)
 
     bm = build_cage()
-    body = finish_mesh("Body", bm, [gold, black, inner])
+    body = finish_mesh("Body", bm, [gold, glass, black, door_gold, door_glass, trunk_m, inner])
+    paint_shell(body)
     sub = body.modifiers.new("sub", "SUBSURF")
     sub.levels = 2
     sub.render_levels = 2
@@ -885,87 +909,22 @@ def main():
     print("subsurf", len(body.data.polygons))
     cut_arches(body)
 
-    snapshot = body.copy()
-    snapshot.data = body.data.copy()
-    snapshot.name = "Snapshot"
-    link_obj(snapshot)
-    snapshot["cab"] = 0
-
-    def trunk_points():
-        def shut_z(y):
-            t = clamp((y - 0.50) / 0.78, 0.0, 1.0)
-            return -1.70 + t * 0.42
-        pts = []
-        for y in (0.48, 1.48):
-            for x in (-1.35, 1.35):
-                pts.append((x, y, shut_z(y)))
-                pts.append((x, y, -2.85))
-        return pts
-
-    cutters = []
-
-    def take(points, name, mat, prefer):
-        cutter = hull_cutter(points)
-        piece, planes = extract_piece(snapshot, cutter, name, mat, prefer)
-        cutters.append((cutter, planes))
-        return piece
-
-    glass_obj = take(windshield_points(), "Windshield", glass, (0.0, 0.65, 0.75))
-    door_r = take(prism_points(DOOR_ZY, 0.70, 1.30), "DoorR", door_gold, (1.0, 0.15, 0.0))
-    door_l = take(prism_points(DOOR_ZY, -1.30, -0.70), "DoorL", door_gold, (-1.0, 0.15, 0.0))
-    trunk = take(trunk_points(), "Trunk", trunk_m, (0.0, 0.35, -1.0))
-    rocker = take(slab_points(-1.55, 1.55, -0.25, 0.36, -0.50, 0.88), "Rocker", black, (0.0, -1.0, 0.0))
-    chin = take(slab_points(-1.1, 1.1, -0.1, 0.42, 1.90, 2.6), "Chin", black, (0.0, 0.1, 1.0))
-
-    for cutter, planes in cutters:
-        punch(body, cutter, planes)
-        bpy.data.objects.remove(cutter, do_unlink=True)
-    bpy.data.objects.remove(snapshot, do_unlink=True)
-
-    bm = bmesh.new()
-    bm.from_mesh(body.data)
-    bm.faces.ensure_lookup_table()
-    bm.normal_update()
-    black_index = body.data.materials.find("Black")
-    if black_index < 0:
-        body.data.materials.append(black)
-        black_index = body.data.materials.find("Black")
-    for face in bm.faces:
-        x, y, z, nx, ny, nz = face_info(face)
-        if z < -1.48 and y < 0.56:
-            face.material_index = black_index
-    bm.to_mesh(body.data)
-    bm.free()
-
-    if glass_obj and len(glass_obj.data.polygons) > 8:
-        inset_along_normal(glass_obj, 0.008)
-    else:
-        print("windshield failed")
-        glass_obj = None
-    panes = []
+    door_r = peel(body, ("DoorGold", "DoorGlass"), "DoorR", side=1.0)
+    door_l = peel(body, ("DoorGold", "DoorGlass"), "DoorL", side=-1.0)
+    trunk = peel(body, ("Trunk",), "Trunk")
     for door in (door_r, door_l):
         if not door or len(door.data.polygons) < 8:
             print("door failed", door)
             continue
-        shrink_panel(door, 0.004)
-        pane = split_window(door, WINDOW_ZY, door_glass)
-        if pane:
-            inset_along_normal(pane, 0.004)
-            panes.append((door, pane))
-        solidify(door, 0.026, inner, skip_names=("Glass",))
-    for door, pane in panes:
-        solidify(pane, 0.006, inner, skip_names=("Glass",))
-        parent_keep(pane, door)
+        inset_along_normal(door, 0.0015)
+        solidify(door, 0.012, inner, skip_names=("Glass",))
     if trunk and len(trunk.data.polygons) > 8:
-        shrink_panel(trunk, 0.0)
-        solidify(trunk, 0.026, inner, skip_names=())
+        inset_along_normal(trunk, 0.0015)
+        solidify(trunk, 0.012, inner, skip_names=())
     else:
         print("trunk failed")
         trunk = None
-    for extra in (rocker, chin):
-        if extra and len(extra.data.polygons) > 8:
-            solidify(extra, 0.02, inner, skip_names=())
-    solidify(body, 0.024, inner, skip_names=())
+    solidify(body, 0.012, inner, skip_names=("Glass",))
 
     bb = bbox_model(body)
     print("body bbox x", round(bb[0], 3), round(bb[1], 3), "y", round(bb[2], 3), round(bb[3], 3), "z", round(bb[4], 3), round(bb[5], 3))
@@ -1019,8 +978,8 @@ def main():
     add_box("Cargo", (0.0, 0.46, -1.78), (0.85, 0.06, 0.55), cabin_m, subdiv=1)
 
     # Sit on the nose, no wider than the body there, so the bar does not spear out the sides.
-    add_bar("FrontLamp", -0.42, 0.42, 0.50, 2.08, 0.014, 0.01, lamp_m)
-    rear_lamp = add_bar("RearLamp", -0.48, 0.48, 0.78, -2.02, 0.016, 0.02, tail_m)
+    add_bar("FrontLamp", -0.36, 0.36, 0.46, 1.52, 0.012, 0.008, lamp_m)
+    rear_lamp = add_bar("RearLamp", -0.40, 0.40, 0.62, -1.70, 0.012, 0.008, tail_m)
     if trunk:
         parent_keep(rear_lamp, hinge_t)
 
@@ -1073,8 +1032,30 @@ def main():
         render_to(os.path.join(PREVIEW, "front.png"), (3.4, -5.4, 1.55), target, lens=52)
 
     if door_l:
+        closed_area = door_panel_area(door_l)
+        closed_faces = len(door_l.data.polygons)
         set_hinge_angle(hinge_l, al, angl)
         bpy.context.view_layer.update()
+        opened_pts = world_verts(door_l)
+        ys = [p[1] for p in opened_pts]
+        xs = [p[0] for p in opened_pts]
+        span_y = max(ys) - min(ys)
+        span_x = max(xs) - min(xs)
+        print(
+            "open panel",
+            "faces", len(door_l.data.polygons),
+            "area", round(door_panel_area(door_l), 3),
+            "spanY", round(span_y, 3),
+            "spanX", round(span_x, 3),
+            "minY", round(min(ys), 3),
+            "maxY", round(max(ys), 3),
+        )
+        if len(door_l.data.polygons) != closed_faces or abs(door_panel_area(door_l) - closed_area) > 1e-3:
+            print("DOOR AREA CHANGED")
+            raise SystemExit(2)
+        if span_y < 0.45 or span_x < 0.25:
+            print("DOOR IS A SLIVER")
+            raise SystemExit(2)
         if not skip_render:
             render_to(os.path.join(PREVIEW, "door.png"), (-4.4, -3.2, 1.35), target, lens=46)
         set_hinge_angle(hinge_l, al, 0.0)
