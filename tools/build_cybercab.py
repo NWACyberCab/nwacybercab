@@ -670,21 +670,22 @@ def door_hinge_setup(obj, side):
     area = door_panel_area(obj)
     faces = len(obj.data.polygons)
     pts = [Vector(p) for p in world_verts(obj)]
-    # Top of the front corner: the high edge first, then the nose end of that edge.
-    ymax = max(p.y for p in pts)
-    top = [p for p in pts if p.y >= ymax - 0.04]
-    H = max(top, key=lambda p: p.z)
+    # Empty on the front fender: the nose end of the door, then the top of that edge.
+    # Roll is tipped so the gold face turns toward the front-left camera instead of edge-on.
+    zmax = max(p.z for p in pts)
+    front = [p for p in pts if p.z >= zmax - 0.03]
+    H = max(front, key=lambda p: p.y)
     zmin = min(p.z for p in pts)
     rear = [p for p in pts if p.z <= zmin + 0.08]
     rb = min(rear, key=lambda p: p.y)
-    axis = Vector((0.0, 0.15, 1.0)).normalized()
-    sign = 1.0 if side > 0 else -1.0
-    rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
+    if side > 0:
+        axis = Vector((0.6, -0.4, 1.0)).normalized()
+        sign = 1.0
+    else:
+        axis = Vector((-0.6, -0.4, 1.0)).normalized()
+        sign = -1.0
+    rot = Matrix.Rotation(sign * math.radians(75.0), 4, axis)
     opened = H + rot @ (rb - H)
-    if opened.y < rb.y:
-        sign = -sign
-        rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
-        opened = H + rot @ (rb - H)
     lift = opened.y - rb.y
     outward = abs(opened.x) - abs(rb.x)
     print(
@@ -705,7 +706,7 @@ def door_hinge_setup(obj, side):
         print("DOOR MESH CHANGED")
         raise SystemExit(2)
     print("DOOR TEST PASSED")
-    return (H.x, H.y, H.z), axis, sign * math.radians(110.0)
+    return (H.x, H.y, H.z), axis, sign * math.radians(75.0)
 
 
 def trunk_hinge_setup(obj):
