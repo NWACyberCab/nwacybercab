@@ -16,7 +16,7 @@ Sora and Inter are self-hosted in `fonts/` (latin subset variable woff2, from Go
 
 ## Three.js
 
-`vendor/viewroom.js` bundles Three.js r170 (© Ricardo Cabello and contributors, MIT License, https://github.com/mrdoob/three.js/blob/master/LICENSE). The Cybercab on `viewroom.html` is an original studio mesh built for this site, not a Tesla model or scan.
+`vendor/viewroom.js` bundles Three.js r180 (© Ricardo Cabello and contributors, MIT License, https://github.com/mrdoob/three.js/blob/master/LICENSE). The Cybercab on `viewroom.html` is an original procedural model built for this site. Its proportions and moving panels are approximations based on visual references including the [Tesla Cybercab responder guide](https://www.dps.texas.gov/sites/default/files/documents/highwaypatrol/cav/plans/tesla_cybercab_robotaxi.pdf), pages 5, 52 and 55. See vendor/three-LICENSE.txt.
 
 ## React
 

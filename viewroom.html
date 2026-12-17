@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cybercab | RoboRide LLC</title>
-<meta name="description" content="Turn a studio model of the Tesla Cybercab. Open the butterfly doors and the rear trunk.">
+<title>Cybercab 360° Showroom | RoboRide LLC</title>
+<meta name="description" content="Explore the Tesla Cybercab in 3D. Turn the car, open the butterfly doors and look inside the trunk.">
 <meta name="theme-color" content="#0a0806">
 <link rel="canonical" href="https://www.nwaroboride.org/viewroom.html">
 <meta property="og:type" content="website">
@@ -52,29 +52,27 @@
   </button>
 </header>
 <main id="main">
-
-<section class="cab-intro"><div class="wrap">
-  <div class="eyebrow">The vehicle</div>
-  <h1>Look around a <em class="hl">Cybercab.</em></h1>
-  <p class="lead">A studio model of the two-seat robotaxi. Drag to turn it. Open either door, or the trunk in the back.</p>
-</div></section>
-
-<div class="cab-stage" id="cab-stage">
-  <canvas id="cab-canvas" class="viewroom" aria-label="Interactive studio model of a Tesla Cybercab. Drag to turn the car. Pinch or scroll to zoom. The buttons below open the doors and the trunk."></canvas>
-</div>
-
-<div class="cab-bar wrap">
-  <div class="cab-controls" role="group" aria-label="Cybercab controls">
-    <button type="button" id="cab-left" aria-pressed="false" aria-describedby="cab-sides">Open left door</button>
-    <button type="button" id="cab-right" aria-pressed="false" aria-describedby="cab-sides">Open right door</button>
-    <button type="button" id="cab-trunk" aria-pressed="false">Open trunk</button>
-    <button type="button" id="cab-reset">Reset view</button>
+<section class="cab-stage" id="cab-stage" aria-labelledby="cab-title">
+  <div class="cab-title">
+    <div>360° Showroom</div>
+    <h1 id="cab-title">Tesla Cybercab</h1>
   </div>
-  <p id="cab-sides" class="sr-only">Left and right follow the car, not the camera.</p>
-  <p class="cab-hint">Drag to turn the car. Pinch or scroll to zoom.</p>
-  <p class="tiny cab-note">Studio model for this page. Length, width, and height follow published Cybercab figures. Wheelbase and tracks are not published, so those are approximate. The hood does not open. Tesla and Cybercab are trademarks of Tesla, Inc. RoboRide is not affiliated with Tesla.</p>
-</div>
-
+  <canvas id="cab-canvas" tabindex="0" aria-label="Tesla Cybercab. Drag or use the arrow keys to rotate. Pinch or use plus and minus to zoom."></canvas>
+  <p class="cab-loading" role="status">Preparing the showroom…</p>
+  <div class="cab-utilities" role="group" aria-label="View controls">
+    <button type="button" id="cab-expand" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/></svg></button>
+    <button type="button" id="cab-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg></button>
+    <button type="button" id="cab-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    <button type="button" id="cab-reset" aria-label="Reset view and close all panels" title="Reset view and close all panels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.3 7M4 5v5h5"/></svg></button>
+  </div>
+  <div class="cab-bottom">
+    <div class="cab-hint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M6 8C3 9 1 10 1 12c0 3 5 5 11 5s11-2 11-5c0-2-2-3-5-4M9 14l3 3-3 3"/></svg><span>Drag to rotate</span><b>·</b><span><span class="tap">Click</span> a door or the trunk</span></div>
+    <div class="cab-controls" role="group" aria-label="Open or close panels"><button id="cab-left" type="button" aria-pressed="false" aria-describedby="cab-sides"><svg viewBox="0 0 32 26" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M7 20v-5l3-5h12l3 5v5M8 15h16M10 20v2m12-2v2M10 17.5h2m8 0h2"/><path class="accent" d="M6 14 2 9l3-5 3 4-2 6Z"/></svg><span>Left door</span></button><button id="cab-right" type="button" aria-pressed="false" aria-describedby="cab-sides"><svg viewBox="0 0 32 26" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M7 20v-5l3-5h12l3 5v5M8 15h16M10 20v2m12-2v2M10 17.5h2m8 0h2"/><path class="accent" d="M6 14 2 9l3-5 3 4-2 6Z"/></svg><span>Right door</span></button><button id="cab-trunk" type="button" aria-pressed="false" aria-describedby="cab-sides"><svg viewBox="0 0 32 26" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.65" aria-hidden="true"><path d="M3 19v-5l6-2 5-4h5l7 5 2 1v5h-3M8 19h11"/><circle cx="6" cy="19" r="2.4"/><circle cx="22" cy="19" r="2.4"/><path class="accent" d="m19 8 7-5 3 3"/></svg><span>Trunk</span></button></div>
+  </div>
+  <p class="sr-only" id="cab-sides">Left and right are from the passenger’s perspective. Press again to close.</p>
+  <p class="sr-only" id="cab-status" role="status"></p>
+</section>
+<p class="cab-note">Independent 3D visualization by RoboRide. Vehicle details and opening motions are approximate. RoboRide is not affiliated with Tesla, Inc.</p>
 </main>
 <footer class="site-footer">
   <div class="wrap">
@@ -93,7 +91,7 @@
   </div>
 </footer>
 <aside aria-label="Page tools"><a href="#main" class="to-top" aria-label="Back to top" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></a></aside>
-<script type="module" src="vendor/viewroom.js"></script>
+<script defer src="vendor/viewroom.js"></script>
 <script src="site.js" defer></script>
 </body>
 </html>
