@@ -10,7 +10,7 @@ import os
 
 import bpy
 import bmesh
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 ROOT = os.environ.get("CAB_ROOT", "/agent/repos/nwacybercab")
 GLB_PATH = os.path.join(ROOT, "models", "cybercab.glb")
@@ -19,7 +19,7 @@ os.makedirs(os.path.dirname(GLB_PATH), exist_ok=True)
 os.makedirs(PREVIEW, exist_ok=True)
 
 # z forward (nose +), y up, x to the right. Blender gets B().
-# z, roof, belly, half-width. A long low hood, a steep windshield, a gold roof, a fastback.
+# z, roof, belly, half-width. Kept taut. Gold and the canopy carry the pebble read.
 STATIONS = [
     (-2.12, 0.78, 0.40, 0.48),
     (-1.86, 0.98, 0.26, 0.64),
@@ -529,8 +529,11 @@ def empty(name, loc):
 
 def parent_keep(child, parent):
     bpy.context.view_layer.update()
+    world = child.matrix_world.copy()
     child.parent = parent
-    child.matrix_parent_inverse = parent.matrix_world.inverted()
+    child.matrix_parent_inverse = Matrix.Identity(4)
+    child.matrix_world = world
+    bpy.context.view_layer.update()
 
 
 def tag_hinge(obj, axis, angle):
@@ -583,38 +586,103 @@ def choose_rotation(pivot, axis, sample, want_outward_side):
     return best[1], best[2]
 
 
+def apply_world(obj):
+    """Bake the world transform into the mesh and clear parent, location, and rotation."""
+    bpy.context.view_layer.update()
+    mw = obj.matrix_world.copy()
+    if obj.parent is not None:
+        obj.parent = None
+        obj.matrix_world = mw
+        bpy.context.view_layer.update()
+        mw = obj.matrix_world.copy()
+    for vert in obj.data.vertices:
+        vert.co = mw @ vert.co
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+    obj.matrix_world = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+
+
+def rebase_to_point(obj, corner_b):
+    """Put corner_b at the object origin. World positions stay put. No rotation."""
+    bpy.context.view_layer.update()
+    mw = obj.matrix_world.copy()
+    if obj.parent is not None:
+        parent = obj.parent
+        obj.parent = None
+        obj.matrix_world = mw
+        bpy.context.view_layer.update()
+        mw = obj.matrix_world.copy()
+        parent = parent  # kept only so the caller can reparent
+    for vert in obj.data.vertices:
+        vert.co = mw @ vert.co - corner_b
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+    obj.matrix_world = Matrix.Translation(corner_b)
+    bpy.context.view_layer.update()
+
+
 def door_hinge_setup(obj, side):
-    """Hinge at the top of the A-pillar. One turn lifts the panel out and above the roof."""
-    pts = world_verts(obj)
-    front = [p for p in pts if p[2] > 0.40]
-    high = max(front or pts, key=lambda p: p[1])
-    pivot = (high[0] + side * 0.008, high[1] - 0.01, high[2])
-    # Left side (side < 0) uses +X so the panel climbs outboard.
-    axis = Vector((side * -0.772, 0.401, -0.494)).normalized()
-    sample = min(pts, key=lambda p: p[2])
-    best = None
-    for sign in (1.0, -1.0):
-        ang = sign * math.radians(104)
-        out = Vector(pivot) + Quaternion(axis, ang) @ (Vector(sample) - Vector(pivot))
-        lift = out.y - sample[1]
-        outward = abs(out.x) - abs(sample[0])
-        score = lift + outward
-        if out.y < 1.45:
-            score -= 2.0
-        if outward < 0.2:
-            score -= 1.0
-        if best is None or score > best[0]:
-            best = (score, ang, out)
+    """Roll the panel about world forward through the highest front vertex."""
+    pts = [Vector(p) for p in world_verts(obj)]
+    ymax = max(p.y for p in pts)
+    top = [p for p in pts if p.y >= ymax - 0.04]
+    # Highest vertex on the front of that top edge, not the low nose of the cut.
+    H = max(top, key=lambda p: p.z)
+    zmin = min(p.z for p in pts)
+    rear = [p for p in pts if p.z <= zmin + 0.08]
+    rb = min(rear, key=lambda p: p.y)
+    axis = Vector((0.0, 0.15, 1.0)).normalized()
+
+    def baked(sign):
+        rot = Matrix.Rotation(sign * math.radians(110.0), 4, axis)
+        return H + rot @ (rb - H)
+
+    # Positive roll lifts the right door outboard. The left door is the mirror.
+    sign = 1.0 if side > 0 else -1.0
+    opened = baked(sign)
+    if opened.y < rb.y:
+        sign = -sign
+        opened = baked(sign)
+    lift = opened.y - rb.y
+    outward = abs(opened.x) - abs(rb.x)
     print(
         "door",
         "L" if side < 0 else "R",
-        tuple(round(c, 3) for c in sample),
-        "->",
-        tuple(round(c, 3) for c in best[2]),
-        "deg",
-        round(math.degrees(best[1]), 1),
+        "H", tuple(round(c, 3) for c in H),
+        "rear", tuple(round(c, 3) for c in rb),
+        "open", tuple(round(c, 3) for c in opened),
+        "dY", round(lift, 3),
+        "dX", round(outward, 3),
+        "deg", round(sign * 110.0, 1),
     )
-    return pivot, axis, best[1]
+    if lift < 0.40 or outward < 0.25:
+        print("DOOR TEST FAILED")
+        raise SystemExit(2)
+    print("DOOR TEST PASSED")
+    kids = [child for child in list(obj.children) if child.type == "MESH"]
+    for kid in kids:
+        apply_world(kid)
+    apply_world(obj)
+    if kids:
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        for kid in kids:
+            kid.select_set(True)
+        bpy.ops.object.join()
+    corner_b = Vector(B(H.x, H.y, H.z))
+    rebase_to_point(obj, corner_b)
+    parked = world_verts(obj)
+    if parked:
+        print(
+            "parked",
+            "L" if side < 0 else "R",
+            "y",
+            round(min(p[1] for p in parked), 3),
+            round(max(p[1] for p in parked), 3),
+        )
+    return (H.x, H.y, H.z), axis, sign * math.radians(110.0)
 
 
 def trunk_hinge_setup(obj):
@@ -793,13 +861,13 @@ def main():
     scene.unit_settings.system = "METRIC"
 
     # Champagne paint. Rough enough that a dark studio still reads as gold, not a black mirror.
-    gold_rgba = srgb(206, 174, 124)
-    gold = make_mat("Gold", gold_rgba, 0.62, 0.40, coat=0.28)
-    glass = make_mat("Glass", srgb(214, 224, 230), 0.0, 0.04, transmission=0.96)
+    gold_rgba = srgb(164, 120, 54)
+    gold = make_mat("Gold", gold_rgba, 0.84, 0.24, coat=0.55)
+    glass = make_mat("Glass", srgb(52, 64, 72), 0.0, 0.05, transmission=0.78)
     black = make_mat("Black", srgb(14, 14, 14), 0.08, 0.62)
-    door_gold = make_mat("DoorGold", gold_rgba, 0.62, 0.40, coat=0.28)
-    door_glass = make_mat("DoorGlass", srgb(214, 224, 230), 0.0, 0.04, transmission=0.96)
-    trunk_m = make_mat("Trunk", gold_rgba, 0.62, 0.40, coat=0.28)
+    door_gold = make_mat("DoorGold", gold_rgba, 0.84, 0.24, coat=0.55)
+    door_glass = make_mat("DoorGlass", srgb(52, 64, 72), 0.0, 0.05, transmission=0.78)
+    trunk_m = make_mat("Trunk", gold_rgba, 0.84, 0.24, coat=0.55)
     inner = make_mat("Inner", srgb(22, 21, 20), 0.02, 0.72)
     rubber = make_mat("Rubber", srgb(12, 12, 12), 0.0, 0.94)
     seat_m = make_mat("Seat", srgb(72, 74, 78), 0.02, 0.48)

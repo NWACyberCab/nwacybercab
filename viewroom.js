@@ -27,10 +27,10 @@ function swing(name, phase) {
 function asGlass(mat) {
   const phys = new THREE.MeshPhysicalMaterial({
     name: (mat && mat.name) || 'Glass',
-    color: new THREE.Color(0xd5dee4),
+    color: new THREE.Color(0x344048),
     metalness: 0,
-    roughness: 0.03,
-    transmission: 0.95,
+    roughness: 0.06,
+    transmission: 0.78,
     thickness: 0.018,
     ior: 1.5,
     transparent: true,
