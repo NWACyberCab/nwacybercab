@@ -14,6 +14,10 @@ The earlier hero video (`robotaxi-hero.mp4`) was removed because RoboRide does n
 
 Sora and Inter are self-hosted in `fonts/` (latin subset variable woff2, from Google Fonts via Fontsource). Both are licensed under the SIL Open Font License 1.1 (see `fonts/OFL-Sora.txt`, `fonts/OFL-Inter.txt`): https://openfontlicense.org
 
+## Three.js
+
+`vendor/viewroom.js` bundles Three.js r170 (© Ricardo Cabello and contributors, MIT License, https://github.com/mrdoob/three.js/blob/master/LICENSE). The Cybercab on `viewroom.html` is an original studio mesh built for this site, not a Tesla model or scan.
+
 ## React
 
 `vendor/react.production.min.js` and `vendor/react-dom.production.min.js` (React 18.3.1, © Meta Platforms, Inc.) are self-hosted copies, MIT License (https://github.com/facebook/react/blob/main/LICENSE).

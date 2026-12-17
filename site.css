@@ -44,7 +44,7 @@ em.hl{font-style:normal;color:var(--gold)}
 /* header */
 .site-header{position:fixed;top:0;left:0;right:0;z-index:100;display:flex;align-items:center;justify-content:space-between;padding:1.1rem clamp(1.25rem,4vw,3.5rem);background:rgba(10,8,6,.9);backdrop-filter:blur(12px);border-bottom:.5px solid var(--line)}
 .logo{font-family:'Sora',sans-serif;font-weight:700;font-size:1.4rem;color:#fff;text-decoration:none;letter-spacing:-.02em} .logo span{color:var(--gold)} .logo:hover{color:#fff}
-.nav ul{display:flex;align-items:center;gap:1.6rem;list-style:none;margin:0;padding:0}
+.nav ul{display:flex;align-items:center;gap:1.15rem;list-style:none;margin:0;padding:0}
 .nav a{color:var(--muted);text-decoration:none;font-size:.82rem;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .nav a:hover,.nav a[aria-current="page"]{color:var(--gold)}
 .nav a.btn{color:#1a1206;text-transform:none;letter-spacing:0;padding:.55rem 1.3rem;font-size:.85rem}
@@ -205,3 +205,35 @@ input.valid{border-color:rgba(74,222,128,.45)!important}
 .rb-prompt{margin:0;font-size:.9rem;color:var(--text)}
 .rb-actions{display:flex;flex-wrap:wrap;gap:.5rem}.rb-actions button{min-height:44px}
 a.email{overflow-wrap:anywhere;word-break:break-word}
+
+/* Cybercab viewroom. Full-bleed stage, not a card. Controls sit in normal flow under the canvas. */
+.cab-intro{position:relative;padding:calc(var(--hh, 4.8rem) + 1.25rem) 0 .85rem;overflow:hidden}
+.cab-intro::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(232,183,78,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(232,183,78,.035) 1px,transparent 1px);background-size:60px 60px;mask-image:radial-gradient(ellipse 80% 70% at 30% 30%,#000 30%,transparent 100%);pointer-events:none}
+.cab-intro .wrap{position:relative}
+.cab-intro h1{font-size:clamp(1.7rem,4.8vw,3.1rem);margin:0 0 .45rem}
+.cab-intro .lead{margin:0;max-width:40rem}
+.cab-stage{position:relative;width:100%;background:var(--bg);overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:none}
+.cab-stage canvas{display:block;width:100%;background:#0a0806;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.cab-stage canvas.is-grabbing{cursor:grabbing}
+@media (min-width:700px){
+  .cab-stage canvas{height:min(68svh,760px);min-height:420px}
+}
+@media (max-width:699px){
+  .cab-stage canvas{height:min(56svh,520px);min-height:300px}
+}
+.cab-bar{padding-top:1rem;padding-bottom:1.25rem}
+.cab-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;touch-action:manipulation}
+.cab-controls button{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:.85rem;font-weight:600;line-height:1.2;color:#e8e4dc;background:transparent;border:.5px solid rgba(255,255,255,.22);border-radius:2rem;min-height:44px;min-width:44px;padding:.65rem 1.15rem;cursor:pointer;touch-action:manipulation}
+.cab-controls button[aria-pressed="true"]{color:#e8b74e;border-color:rgba(232,183,78,.7);background:rgba(232,183,78,.12)}
+.cab-controls button:hover{border-color:#e8b74e}
+@media (min-width:720px){
+  .cab-controls #cab-reset{margin-left:auto}
+}
+@media (max-width:719px){
+  .cab-controls{display:grid;grid-template-columns:1fr 1fr}
+  .cab-controls button{width:100%}
+}
+.cab-hint{margin:.75rem 0 0;color:#a89c88;font-size:.8rem}
+.cab-note{margin:.45rem 0 0;max-width:46rem}
+.cab-fallback{margin:0;padding:2rem 1.25rem;color:#a89c88}
+@media print{.cab-stage,.cab-controls{display:none!important}}
