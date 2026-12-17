@@ -24,24 +24,41 @@ function swing(name, phase) {
   hinge.quaternion.setFromAxisAngle(hinge.userData.axis, angle);
 }
 
+function asGlass(mat) {
+  const phys = new THREE.MeshPhysicalMaterial({
+    name: (mat && mat.name) || 'Glass',
+    color: new THREE.Color(0xd5dee4),
+    metalness: 0,
+    roughness: 0.03,
+    transmission: 0.95,
+    thickness: 0.018,
+    ior: 1.5,
+    transparent: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 1.15
+  });
+  return phys;
+}
+
 function tuneMaterials(root) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     const list = Array.isArray(obj.material) ? obj.material : [obj.material];
     let glass = false;
-    for (const mat of list) {
-      if (!mat) continue;
-      mat.envMapIntensity = mat.transmission > 0 ? 1.35 : 1.2;
-      if (mat.transmission > 0) {
+    const next = list.map((mat) => {
+      if (!mat) return mat;
+      const named = mat.name && /glass/i.test(mat.name);
+      if (named || mat.transmission > 0) {
         glass = true;
-        mat.thickness = 0.04;
-        mat.roughness = 0.04;
-        mat.metalness = 0;
+        return asGlass(mat);
       }
+      mat.envMapIntensity = 1.15;
       if (mat.name === 'Rubber' || (mat.roughness > 0.9 && mat.metalness === 0 && mat.color && mat.color.r < 0.05)) {
         mat.color.set(0x111111);
       }
-    }
+      return mat;
+    });
+    obj.material = Array.isArray(obj.material) ? next : next[0];
     obj.castShadow = !glass;
     obj.receiveShadow = true;
   });
@@ -92,7 +109,9 @@ function boot() {
     scene.add(root);
     for (const name of ['HingeDoorL', 'HingeDoorR', 'HingeTrunk']) {
       const hinge = root.getObjectByName(name);
-      const ud = hinge.userData;
+      if (!hinge) continue;
+      const ud = hinge.userData || {};
+      if (ud.open_axis_x == null || ud.open_angle == null) continue;
       hinge.userData.axis = new THREE.Vector3(ud.open_axis_x, ud.open_axis_y, ud.open_axis_z).normalize();
       hinge.userData.openAngle = ud.open_angle;
       hinges[name] = hinge;
@@ -108,6 +127,9 @@ function boot() {
   scene.add(ground);
 
   scene.add(new THREE.HemisphereLight(0x3a342c, 0x0a0806, 0.45));
+  const cabin = new THREE.PointLight(0xfff1e2, 5.5, 4.5, 2);
+  cabin.position.set(0, 0.92, 0.2);
+  scene.add(cabin);
   const key = new THREE.DirectionalLight(0xfff4e4, 3.4);
   key.position.set(-3.2, 5.5, 4.2);
   key.castShadow = true;
@@ -391,7 +413,7 @@ function boot() {
 
   let last = performance.now();
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(4, (now - last) / 1000);
     last = now;
     if (document.hidden) snapParts();
     else if (reduced) snapParts();
