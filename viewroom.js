@@ -1,427 +1,55 @@
 /* Cybercab viewroom.
-   Studio mesh for nwaroboride.org. Not a Tesla model and not a scan.
-   Rebuild the page bundle after editing:
+   Subdivision-surface studio model, exported from Blender as glTF.
+   Not a Tesla scan. Rebuild the page bundle after editing:
    esbuild viewroom.js --bundle --minify --format=esm --outfile=vendor/viewroom.js
    Three.js is MIT licensed. https://github.com/mrdoob/three.js
 */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/* Published sizes, meters. Length is the Nov 2026 order-page figure (176.2 in).
-   Width, height, clearance, and step-in are the rider-guide millimeters.
-   Wheelbase, tracks, and tire outside diameters are not published. The values
-   below are only there so the teardrop, the bigger inboard rear wheels, and
-   the arches read correctly. */
-const IN = 0.0254;
-const LEN = 176.2 * IN;
-const HALF_W = 1.754 / 2;
-const ROOF = 1.408;
-const CLEAR = 0.144;
-const STEP = 0.414;
-const Z0 = -LEN / 2;
-
-const FRONT_Z = 1.36;
-const REAR_Z = -1.46;
-const FRONT_R = 0.325;
-const REAR_R = 0.382;
-const FRONT_TRACK = 0.76;
-const REAR_TRACK = 0.58;
-
-const DOOR_OPEN = 66 * Math.PI / 180;
-const TRUNK_OPEN = 70 * Math.PI / 180;
 const DOOR_TIME = 2.8;
 const TRUNK_TIME = 3.2;
-
-const NS = 120;
-const NU = 32;
-const DOOR = { s0: 0.44, s1: 0.66, u0: 0.22, u1: 0.56 };
-const TRUNK = { s0: 0.05, s1: 0.30, u0: 0.60, u1: 0.99 };
-const WIND = { s0: 0.645, s1: 0.73, u0: 0.66, u1: 0.99 };
 
 const canvas = document.getElementById('cab-canvas');
 const stage = document.getElementById('cab-stage');
 
+const hinges = {};
+
+function swing(name, phase) {
+  const hinge = hinges[name];
+  if (!hinge) return;
+  const angle = shape(phase) * hinge.userData.openAngle;
+  hinge.quaternion.setFromAxisAngle(hinge.userData.axis, angle);
+}
+
+function tuneMaterials(root) {
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+    let glass = false;
+    for (const mat of list) {
+      if (!mat) continue;
+      mat.envMapIntensity = mat.transmission > 0 ? 1.35 : 1.2;
+      if (mat.transmission > 0) {
+        glass = true;
+        mat.thickness = 0.04;
+        mat.roughness = 0.04;
+        mat.metalness = 0;
+      }
+      if (mat.name === 'Rubber' || (mat.roughness > 0.9 && mat.metalness === 0 && mat.color && mat.color.r < 0.05)) {
+        mat.color.set(0x111111);
+      }
+    }
+    obj.castShadow = !glass;
+    obj.receiveShadow = true;
+  });
+}
+
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function lerp(a, b, t) { return a + (b - a) * t; }
-function smoother(t) { t = clamp(t, 0, 1); return t * t * t * (t * (t * 6 - 15) + 10); }
 
-/* Piecewise-linear in s, so the silhouette cannot overshoot a knot. */
-function sample(knots, s) {
-  if (s <= knots[0][0]) return knots[0][1];
-  const last = knots[knots.length - 1];
-  if (s >= last[0]) return last[1];
-  let i = 1;
-  while (knots[i][0] < s) i++;
-  const a = knots[i - 1], b = knots[i];
-  return lerp(a[1], b[1], (s - a[0]) / (b[0] - a[0]));
-}
-
-/* s: 0 at the tail, 1 at the nose. */
-const TOP = [[0, 0.46], [0.04, 0.62], [0.08, 0.92], [0.16, 1.12], [0.28, 1.30], [0.40, 1.39], [0.50, 1.408], [0.58, 1.32], [0.66, 1.02], [0.74, 0.86], [0.86, 0.74], [0.94, 0.62], [1, 0.48]];
-const WID = [[0, 0.22], [0.05, 0.50], [0.16, 0.66], [0.34, 0.80], [0.55, 0.86], [0.78, HALF_W], [0.88, 0.70], [0.95, 0.36], [1, 0.06]];
-const BELLY = [[0, 0.40], [0.07, 0.24], [0.16, CLEAR + 0.06], [0.80, CLEAR + 0.06], [0.93, 0.26], [1, 0.40]];
-
-function roofY(s) { return clamp(sample(TOP, s), 0.36, ROOF); }
-function halfW(s) { return clamp(sample(WID, s), 0.04, HALF_W); }
-function bellyY(s) { return Math.max(CLEAR, sample(BELLY, s)); }
-
-/* u: 0 at the belly center, 1 at the roof center, passing the outside of the body. */
-
-/* Control-cage body, Catmull-Clark smoothed. Wheel arches, the door, and the
-   trunk are holes in the cage, so subdivision rounds them instead of tearing a grid. */
-const ZS = [-2.08, -1.88, -1.68, -1.50, -1.36, -1.18, -0.92, -0.48, 0.00, 0.42, 0.82, 1.08, 1.26, 1.42, 1.58, 1.76, 1.98, 2.18];
-
-function sOf(z) { return (z - Z0) / LEN; }
-
-function cagePoint(z, j, side) {
-  const s = sOf(z);
-  const hw = halfW(s);
-  const roof = roofY(s);
-  const belly = Math.min(bellyY(s), roof - 0.2);
-  let belt = Math.min(roof - 0.08, Math.max(belly + 0.35, 0.78 + 0.16 * Math.sin(clamp(s, 0, 1) * Math.PI)));
-  let rocker = belly + 0.06;
-  for (const w of [{ z: -1.36, r: 0.46, cy: REAR_R }, { z: 1.42, r: 0.40, cy: FRONT_R }]) {
-    const dz = z - w.z;
-    if (Math.abs(dz) < w.r) rocker = Math.max(rocker, w.cy + Math.sqrt(w.r * w.r - dz * dz));
-  }
-  if (belt < rocker + 0.12) belt = rocker + 0.12;
-  const xh = side === 0 ? 0 : hw;
-  const rows = [
-    [0, belly],
-    [xh * 0.55, belly + 0.015],
-    [xh * 0.96, rocker],
-    [xh * 0.99, lerp(rocker, belt, 0.55)],
-    [xh * 0.86, belt],
-    [xh * 0.48, lerp(belt, roof, 0.78)],
-    [0, roof]
-  ];
-  const [x, y] = rows[j];
-  return new THREE.Vector3(side < 0 ? -Math.abs(x) : Math.abs(x), y, z);
-}
-
-function facePart(i, j, side) {
-  const zm = (ZS[i] + ZS[i + 1]) / 2;
-  const rockerHigh = cagePoint(zm, 2, 1).y > 0.55;
-  if (j === 1 && rockerHigh) return null;
-  if (zm > -0.42 && zm < 1.02 && j >= 2 && j <= 4 && side !== 0) {
-    return (j >= 4 ? 'doorGlass' : 'door') + (side > 0 ? 'R' : 'L');
-  }
-  if (zm < -0.88 && zm > -1.95 && j >= 4) return 'trunk';
-  if (zm > 1.18 && zm < 1.72 && j >= 5) return 'glass';
-  return 'body';
-}
-
-function buildCage() {
-  const verts = [];
-  const key = (i, j, side) => {
-    const sj = (j === 0 || j === 6) ? 0 : side;
-    const id = i + ':' + j + ':' + sj;
-    return id;
-  };
-  const index = new Map();
-  function vid(i, j, side) {
-    const id = key(i, j, side);
-    if (!index.has(id)) {
-      index.set(id, verts.length);
-      verts.push(cagePoint(ZS[i], j, (j === 0 || j === 6) ? 0 : side));
-    }
-    return index.get(id);
-  }
-  const faces = [];
-  for (let i = 0; i < ZS.length - 1; i++) {
-    for (let j = 0; j < 6; j++) {
-      for (const side of [1, -1]) {
-        const part = facePart(i, j, side);
-        if (!part) continue;
-        const a = vid(i, j, side);
-        const b = vid(i + 1, j, side);
-        const c = vid(i + 1, j + 1, side);
-        const d = vid(i, j + 1, side);
-        const quad = side > 0 ? [a, d, c, b] : [a, b, c, d];
-        faces.push({ q: quad, part });
-      }
-    }
-  }
-  return { verts, faces };
-}
-
-function subdivide(verts, faces) {
-  const facePts = faces.map(f => {
-    const p = new THREE.Vector3();
-    f.q.forEach(i => p.add(verts[i]));
-    return p.multiplyScalar(0.25);
-  });
-  const ekey = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
-  const edgeFaces = new Map();
-  faces.forEach((f, fi) => {
-    for (let k = 0; k < 4; k++) {
-      const key = ekey(f.q[k], f.q[(k + 1) % 4]);
-      if (!edgeFaces.has(key)) edgeFaces.set(key, []);
-      edgeFaces.get(key).push(fi);
-    }
-  });
-  const edgeIndex = new Map();
-  const edgePt = [];
-  for (const [key, fl] of edgeFaces) {
-    const [a, b] = key.split('_').map(Number);
-    const p = verts[a].clone().add(verts[b]);
-    if (fl.length === 2) p.add(facePts[fl[0]]).add(facePts[fl[1]]).multiplyScalar(0.25);
-    else p.multiplyScalar(0.5);
-    edgeIndex.set(key, edgePt.length);
-    edgePt.push(p);
-  }
-  const vFaces = verts.map(() => []);
-  const vNeigh = verts.map(() => []);
-  faces.forEach((f, fi) => f.q.forEach(i => vFaces[i].push(fi)));
-  for (const [key, fl] of edgeFaces) {
-    const [a, b] = key.split('_').map(Number);
-    vNeigh[a].push({ n: b, boundary: fl.length < 2 });
-    vNeigh[b].push({ n: a, boundary: fl.length < 2 });
-  }
-  const updated = verts.map((v, i) => {
-    const boundary = vNeigh[i].filter(e => e.boundary);
-    if (boundary.length === 2) {
-      return v.clone().multiplyScalar(0.75)
-        .add(verts[boundary[0].n].clone().multiplyScalar(0.125))
-        .add(verts[boundary[1].n].clone().multiplyScalar(0.125));
-    }
-    const n = vFaces[i].length;
-    if (!n) return v.clone();
-    const F = new THREE.Vector3();
-    vFaces[i].forEach(fi => F.add(facePts[fi]));
-    F.multiplyScalar(1 / n);
-    const R = new THREE.Vector3();
-    vNeigh[i].forEach(e => R.add(verts[i].clone().add(verts[e.n]).multiplyScalar(0.5)));
-    R.multiplyScalar(1 / vNeigh[i].length);
-    return F.add(R.multiplyScalar(2)).add(v.clone().multiplyScalar(n - 2)).multiplyScalar(1 / n);
-  });
-  const base = updated.length;
-  const all = updated.concat(facePts, edgePt);
-  const next = [];
-  faces.forEach((f, fi) => {
-    const fp = base + fi;
-    for (let k = 0; k < 4; k++) {
-      const v = f.q[k];
-      const vn = f.q[(k + 1) % 4];
-      const vp = f.q[(k + 3) % 4];
-      next.push({
-        q: [fp, base + facePts.length + edgeIndex.get(ekey(vp, v)), v, base + facePts.length + edgeIndex.get(ekey(v, vn))],
-        part: f.part
-      });
-    }
-  });
-  return { verts: all, faces: next };
-}
-
-function meshFrom(tris, material) {
-  const arr = new Float32Array(tris.length * 3);
-  for (let i = 0; i < tris.length; i++) {
-    arr[i * 3] = tris[i].x;
-    arr[i * 3 + 1] = tris[i].y;
-    arr[i * 3 + 2] = tris[i].z;
-  }
-  let g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-  g = mergeVertices(g, 1e-4);
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, material);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  return m;
-}
-
-function setSwing(pivot, angle) {
-  const swing = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), angle);
-  pivot.quaternion.copy(pivot.userData.baseQ).multiply(swing);
-}
-
-function meshFromQuads(verts, faces, material) {
-  const tris = [];
-  faces.forEach(f => {
-    const a = verts[f.q[0]], b = verts[f.q[1]], c = verts[f.q[2]], d = verts[f.q[3]];
-    tris.push(a, b, c, a, c, d);
-  });
-  return meshFrom(tris, material);
-}
-
-function splitParts(level) {
-  const groups = {};
-  level.faces.forEach(f => {
-    (groups[f.part] || (groups[f.part] = [])).push(f);
-  });
-  return groups;
-}
-
-function partVerts(verts, faces) {
-  const map = new Map();
-  const outV = [];
-  const outF = [];
-  faces.forEach(f => {
-    const q = f.q.map(i => {
-      if (!map.has(i)) { map.set(i, outV.length); outV.push(verts[i].clone()); }
-      return map.get(i);
-    });
-    outF.push({ q });
-  });
-  return { verts: outV, faces: outF };
-}
-
-function hingeFrom(verts, pick) {
-  let best = null;
-  verts.forEach(v => { if (!best || pick(v, best)) best = v.clone(); });
-  return best || new THREE.Vector3();
-}
-
-function attachPart(pivot, verts, faces, material, hinge) {
-  if (!faces.length) return;
-  const local = verts.map(v => v.clone().sub(hinge));
-  const m = meshFromQuads(local, faces.map(f => ({ q: f.q })), material);
-  pivot.add(m);
-}
-
-function relax(verts, faces) {
-  const boundary = new Set();
-  const ef = new Map();
-  const ekey = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
-  faces.forEach(f => {
-    for (let k = 0; k < 4; k++) {
-      const key = ekey(f.q[k], f.q[(k + 1) % 4]);
-      ef.set(key, (ef.get(key) || 0) + 1);
-    }
-  });
-  for (const [key, n] of ef) {
-    if (n < 2) key.split('_').forEach(id => boundary.add(Number(id)));
-  }
-  let cur = verts.map(v => v.clone());
-  for (let iter = 0; iter < 6; iter++) {
-    const acc = cur.map(() => new THREE.Vector3());
-    const cnt = cur.map(() => 0);
-    faces.forEach(f => {
-      for (let k = 0; k < 4; k++) {
-        const a = f.q[k], b = f.q[(k + 1) % 4];
-        acc[a].add(cur[b]); cnt[a]++;
-        acc[b].add(cur[a]); cnt[b]++;
-      }
-    });
-    cur = cur.map((v, i) => {
-      if (boundary.has(i) || !cnt[i]) return v;
-      return v.clone().lerp(acc[i].multiplyScalar(1 / cnt[i]), 0.5);
-    });
-  }
-  return cur;
-}
-
-function buildCar(materials) {
-  let level = buildCage();
-  level = { verts: relax(level.verts, level.faces), faces: level.faces };
-  const groups = splitParts(level);
-  const car = new THREE.Group();
-
-  function addFixed(part, mat) {
-    const faces = groups[part] || [];
-    if (!faces.length) return;
-    car.add(meshFromQuads(level.verts, faces, mat));
-  }
-  addFixed('body', materials.gold);
-  addFixed('glass', materials.glass);
-
-  function makeDoor(side, partGold, partGlass) {
-    const goldF = groups[partGold] || [];
-    const glassF = groups[partGlass] || [];
-    const gold = partVerts(level.verts, goldF);
-    const win = partVerts(level.verts, glassF);
-    const all = gold.verts.concat(win.verts);
-    let hinge = new THREE.Vector3();
-    let n = 0;
-    all.forEach(v => {
-      const front = side > 0 ? v.x : -v.x;
-      if (v.z > 0.7 && v.y > 0.7 && front > 0.2) { hinge.add(v); n++; }
-    });
-    if (n) hinge.multiplyScalar(1 / n);
-    else hinge = hingeFrom(all, (v, b) => v.z > b.z);
-    const axis = new THREE.Vector3(side * 0.62, -0.45, 0.65).normalize();
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), axis);
-    const pivot = new THREE.Group();
-    pivot.position.copy(hinge);
-    pivot.userData.baseQ = q;
-    setSwing(pivot, 0);
-    const qInv = q.clone().invert();
-    [gold, win].forEach((part, idx) => {
-      if (!part.faces.length) return;
-      const moved = part.verts.map(v => v.clone().sub(hinge).applyQuaternion(qInv));
-      const m = meshFromQuads(moved, part.faces, idx ? materials.glass : materials.gold);
-      m.castShadow = !idx;
-      pivot.add(m);
-    });
-    car.add(pivot);
-    return pivot;
-  }
-
-  const rightPivot = makeDoor(1, 'doorR', 'doorGlassR');
-  const leftPivot = makeDoor(-1, 'doorL', 'doorGlassL');
-
-  const trunkF = groups.trunk || [];
-  const trunk = partVerts(level.verts, trunkF);
-  let hingeT = new THREE.Vector3();
-  const frontEdge = trunk.verts.filter(v => v.z > -1.05);
-  const pool = frontEdge.length ? frontEdge : trunk.verts;
-  pool.forEach(v => hingeT.add(v));
-  if (pool.length) hingeT.multiplyScalar(1 / pool.length);
-  hingeT.x = 0;
-  const trunkPivot = new THREE.Group();
-  trunkPivot.position.copy(hingeT);
-  trunkPivot.userData.baseQ = new THREE.Quaternion();
-  if (trunk.faces.length) {
-    const moved = trunk.verts.map(v => v.clone().sub(hingeT));
-    trunkPivot.add(meshFromQuads(moved, trunk.faces, materials.gold));
-  }
-  car.add(trunkPivot);
-  return { car, leftPivot, rightPivot, trunkPivot, trunkHinge: hingeT };
-}
-
-function addWheels(car, materials) {
-  [{ z: FRONT_Z, r: FRONT_R, track: FRONT_TRACK }, { z: REAR_Z, r: REAR_R, track: REAR_TRACK }].forEach(spec => {
-    for (const side of [1, -1]) {
-      const g = new THREE.Group();
-      g.position.set(side * spec.track, spec.r, spec.z);
-      const tire = new THREE.Mesh(new THREE.TorusGeometry(spec.r * 0.92, spec.r * 0.11, 16, 48), materials.rubber);
-      tire.rotation.y = Math.PI / 2;
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(spec.r * 0.78, 48), materials.gold);
-      disc.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-      disc.position.x = side * spec.r * 0.12;
-      const cap = new THREE.Mesh(new THREE.CircleGeometry(spec.r * 0.16, 24), materials.black);
-      cap.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-      cap.position.x = side * spec.r * 0.13;
-      g.add(tire, disc, cap);
-      car.add(g);
-    }
-  });
-}
-
-function addLights() {}
-
-function addCabin(car, materials) {
-  for (const x of [-0.28, 0.28]) {
-    const cushion = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.1, 0.42, 3, 0.04), materials.seat);
-    cushion.position.set(x, 0.50, 0.15);
-    const back = new THREE.Mesh(new RoundedBoxGeometry(0.40, 0.38, 0.1, 3, 0.04), materials.seat);
-    back.position.set(x, 0.72, -0.05);
-    back.rotation.x = -0.35;
-    car.add(cushion, back);
-  }
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.55, 0.04), materials.inner);
-  wall.position.set(0, 0.72, -0.35);
-  car.add(wall);
-  const bay = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.04, 0.7), materials.bay);
-  bay.position.set(0, 0.58, -1.45);
-  const bayBack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.42, 0.04), materials.inner);
-  bayBack.position.set(0, 0.76, -1.78);
-  car.add(bay, bayBack);
-}
 function shape(p) {
   const e = 0.12;
   const c = 1 / 0.88;
@@ -447,7 +75,7 @@ function boot() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -457,34 +85,21 @@ function boot() {
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pmrem.dispose();
 
-  const gold = new THREE.MeshPhysicalMaterial({
-    color: 0xc6a45e, metalness: 0.72, roughness: 0.34, clearcoat: 0.55, clearcoatRoughness: 0.22, envMapIntensity: 1.05
+  const loader = new GLTFLoader();
+  loader.load('models/cybercab.glb', (gltf) => {
+    const root = gltf.scene;
+    tuneMaterials(root);
+    scene.add(root);
+    for (const name of ['HingeDoorL', 'HingeDoorR', 'HingeTrunk']) {
+      const hinge = root.getObjectByName(name);
+      const ud = hinge.userData;
+      hinge.userData.axis = new THREE.Vector3(ud.open_axis_x, ud.open_axis_y, ud.open_axis_z).normalize();
+      hinge.userData.openAngle = ud.open_angle;
+      hinges[name] = hinge;
+    }
+  }, undefined, () => {
+    stage.insertAdjacentHTML('beforeend', '<p class="cab-fallback">The studio model did not load. The doors and trunk need that file.</p>');
   });
-  const goldDeep = new THREE.MeshPhysicalMaterial({
-    color: 0xa88b52, metalness: 0.7, roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.3
-  });
-  const black = new THREE.MeshStandardMaterial({ color: 0x12110f, metalness: 0.35, roughness: 0.62 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x141414, metalness: 0.05, roughness: 0.9 });
-  const glass = new THREE.MeshPhysicalMaterial({
-    color: 0x0c1216, metalness: 0.05, roughness: 0.06, transmission: 0.22, thickness: 0.02, transparent: true, opacity: 0.88, envMapIntensity: 1.2
-  });
-  const inner = new THREE.MeshStandardMaterial({ color: 0x1c1916, roughness: 0.86, metalness: 0.04, side: THREE.DoubleSide });
-  const carpet = new THREE.MeshStandardMaterial({ color: 0x3a342c, roughness: 0.95, side: THREE.DoubleSide });
-  const bay = new THREE.MeshStandardMaterial({ color: 0x8a7968, roughness: 0.9, side: THREE.DoubleSide });
-  const seat = new THREE.MeshStandardMaterial({ color: 0x6e675f, roughness: 0.8, metalness: 0.02, side: THREE.DoubleSide });
-  const seatDeep = new THREE.MeshStandardMaterial({ color: 0x5c564e, roughness: 0.78, side: THREE.DoubleSide });
-  const screen = new THREE.MeshStandardMaterial({ color: 0x07080a, roughness: 0.25, metalness: 0.4, emissive: 0x101820, emissiveIntensity: 0.4 });
-  const lamp = new THREE.MeshStandardMaterial({ color: 0xfff6e8, emissive: 0xfff3df, emissiveIntensity: 2.2, roughness: 0.35 });
-  const tailGlow = new THREE.MeshStandardMaterial({ color: 0x2a0c0c, emissive: 0x9a1c1c, emissiveIntensity: 0.7, roughness: 0.45 });
-  const brake = new THREE.MeshStandardMaterial({ color: 0x3a0808, emissive: 0xff2c2c, emissiveIntensity: 1.3, roughness: 0.4 });
-  const plate = new THREE.MeshStandardMaterial({ color: 0xd9d4cc, roughness: 0.55, metalness: 0.05 });
-
-  const materials = { gold, goldDeep, black, rubber, glass, inner, carpet, bay, seat, seatDeep, screen, lamp, tailGlow, brake, plate };
-  const built = buildCar(materials);
-  addWheels(built.car, materials);
-  addLights(built.car, built.trunkPivot, built.trunkHinge, materials);
-  addCabin(built.car, materials);
-  scene.add(built.car);
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.38 }));
   ground.rotation.x = -Math.PI / 2;
@@ -518,7 +133,7 @@ function boot() {
   const DEFAULT_POLAR = 1.15;
   const MIN_POLAR = 0.45;
   const MAX_POLAR = 1.35;
-  const DEFAULT_DIST = (ROOF / 0.56) / (2 * Math.tan((28 * Math.PI / 180) / 2));
+  const DEFAULT_DIST = 7.8;
   let distance = DEFAULT_DIST;
   const MIN_DIST = DEFAULT_DIST * 0.62;
   const MAX_DIST = DEFAULT_DIST * 1.85;
@@ -549,9 +164,9 @@ function boot() {
   resize();
 
   const parts = {
-    left: { phase: 0, target: 0, duration: DOOR_TIME, apply: (ph) => setSwing(built.leftPivot, -shape(ph) * DOOR_OPEN) },
-    right: { phase: 0, target: 0, duration: DOOR_TIME, apply: (ph) => setSwing(built.rightPivot, shape(ph) * DOOR_OPEN) },
-    trunk: { phase: 0, target: 0, duration: TRUNK_TIME, apply: (ph) => setSwing(built.trunkPivot, shape(ph) * TRUNK_OPEN) }
+    left: { phase: 0, target: 0, duration: DOOR_TIME, apply: (ph) => swing('HingeDoorL', ph) },
+    right: { phase: 0, target: 0, duration: DOOR_TIME, apply: (ph) => swing('HingeDoorR', ph) },
+    trunk: { phase: 0, target: 0, duration: TRUNK_TIME, apply: (ph) => swing('HingeTrunk', ph) }
   };
 
   function snapParts() {
