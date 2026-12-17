@@ -38,6 +38,19 @@ function init() {
     camera = new T.PerspectiveCamera(30, 1, 0.1, 40)
   studio(scene, renderer)
   const model = car(scene)
+  const daylight = new T.DirectionalLight(0xffe3c4, 0)
+  daylight.position.set(-1.6, 2.4, 1.25)
+  scene.add(daylight)
+  // Render this exact car into the touchscreen once. Copy the small
+  // viewport before the first normal frame, while the WebGL buffer is live.
+  const displayCamera = new T.PerspectiveCamera(15, 1.8, 0.1, 32)
+  displayCamera.position.set(-8, 2.24, 4.7)
+  displayCamera.lookAt(0, 0.717, 0)
+  renderer.setSize(540, 300, false)
+  renderer.render(scene, displayCamera)
+  const screen = model.screen.image
+  screen.getContext('2d').drawImage(canvas, 259, 69, 532, 296)
+  model.screen.needsUpdate = true
   const caster = new T.Raycaster(),
     mouse = new T.Vector2()
   const ids = Object.keys(names)
@@ -80,6 +93,43 @@ function init() {
     pins[id].setAttribute('aria-label', title)
     pins[id].title = title
   }
+  let inside = false,
+    exterior
+  const hint = stage.querySelector('.cab-hint>span')
+  const controls = $('left').parentElement
+  function changeRoom(next) {
+    if (next === inside) return
+    inside = next
+    model.glass.opacity = next ? 0.19 : 0.86
+    daylight.intensity = next ? 0.84 : 0
+    scene.environmentIntensity = next ? 0.64 : 1
+    if (next) {
+      exterior = { yaw, pitch, zoom }
+      yaw = aimYaw = Math.PI / 2
+      pitch = aimPitch = 0.29
+      zoom = aimZoom = 1
+    } else {
+      yaw = aimYaw = exterior.yaw
+      pitch = aimPitch = exterior.pitch
+      zoom = aimZoom = exterior.zoom
+    }
+    velocity = 0
+    stage.classList.toggle('inside', next)
+    controls.hidden = next
+    $('interior').hidden = !next
+    hint.textContent = next ? 'Drag to look around' : 'Drag to rotate'
+    $('status').textContent = next ? 'Cabin view. Drag to look around.' : 'Exterior view.'
+    canvas.focus({ preventScroll: true })
+    canvas.style.cursor = 'grab'
+    schedule()
+  }
+  $('inside').onclick = () => changeRoom(true)
+  $('outside').onclick = () => changeRoom(false)
+  $('dash').onclick = () => setView(Math.PI / 2, 0.29)
+  $('seats').onclick = () => setView(-Math.PI / 2, 0.182)
+  function tilt(angle) {
+    return inside ? clamp(angle, -0.22, 0.69) : clamp(angle, 0.041, 1.1)
+  }
   function toggle(id, focus = false) {
     update(id, 1 - goal[id])
     $('status').textContent = names[id] + (goal[id] ? ' open' : ' closed')
@@ -108,6 +158,7 @@ function init() {
     $(id).onclick = () => toggle(id, true)
   }
   function reset() {
+    changeRoom(false)
     for (const id of ids) update(id, 0)
     setView(home)
     $('status').textContent = 'View reset. All panels closed.'
@@ -145,15 +196,20 @@ function init() {
   }
   document.addEventListener('fullscreenchange', expanded)
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && inside) {
+      changeRoom(false)
+      return
+    }
     if (e.key === 'Escape' && stage.classList.contains('expanded')) {
       stage.classList.remove('expanded')
       expanded()
     }
   })
   canvas.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') aimYaw += e.key === 'ArrowLeft' ? -0.24 : 0.24
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      aimYaw += (e.key === 'ArrowLeft' ? -0.24 : 0.24) * (inside ? -1 : 1)
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
-      aimPitch = clamp(aimPitch + (e.key === 'ArrowUp' ? 0.12 : -0.12), 0.041, 1.1)
+      aimPitch = tilt(aimPitch + (e.key === 'ArrowUp' ? 0.12 : -0.12) * (inside ? -1 : 1))
     else if (['+', '=', '-'].includes(e.key)) magnify(e.key === '-' ? 1 / 1.15 : 1.15)
     else if (e.key === 'Home') reset()
     else return
@@ -162,6 +218,7 @@ function init() {
     schedule()
   })
   function hit(x, y) {
+    if (inside) return
     const r = canvas.getBoundingClientRect()
     mouse.set(((x - r.left) / w) * 2 - 1, 1 - ((y - r.top) / h) * 2)
     caster.setFromCamera(mouse, camera)
@@ -208,10 +265,10 @@ function init() {
       velocity = 0
       return
     }
-    const angle = (-dx * 5.45) / Math.min(w, 1050)
+    const angle = (dx * (inside ? 3.25 : -5.45)) / Math.min(w, 1050)
     velocity = clamp(angle / Math.max(12, e.timeStamp - prev.time), -0.005, 0.005)
     yaw = aimYaw += angle
-    pitch = aimPitch = clamp(pitch + (dy * 2.25) / h, 0.041, 1.1)
+    pitch = aimPitch = tilt(pitch + (dy * (inside ? -1.4 : 2.25)) / h)
     schedule()
   })
   function finish(e) {
@@ -295,6 +352,17 @@ function init() {
       Math.cos(yaw) * Math.cos(pitch) * radius,
     )
     camera.lookAt(0, center, 0)
+    if (inside) {
+      // Move the viewpoint slightly across the footwell when turning
+      // toward the seats so the camera stays clear of the upholstery.
+      const front = Math.sin(yaw)
+      const look = Math.cos(pitch)
+      camera.clearViewOffset()
+      camera.near = 0.018
+      camera.fov = (2 * Math.atan((mobile ? 1.18 : 0.74) / zoom) * 180) / Math.PI
+      camera.position.set(-0.186 + 0.427 * front, 1.09, 0)
+      camera.lookAt(camera.position.x - front * look, 1.09 - Math.sin(pitch), -Math.cos(yaw) * look)
+    } else camera.near = 0.1
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
     for (const id of ids) {
@@ -304,7 +372,14 @@ function init() {
         y = ((1 - p.y) * h) / 2
       const facing = id === 'trunk' ? Math.sin(yaw) : (id === 'left' ? 1 : -1) * Math.cos(yaw)
       pin.hidden =
-        facing < 0.42 || drag || x < 23 || x > w - 23 || y < h * 0.22 || y > h * 0.795 || pose[id] > 0
+        inside ||
+        facing < 0.42 ||
+        drag ||
+        x < 23 ||
+        x > w - 23 ||
+        y < h * 0.22 ||
+        y > h * 0.795 ||
+        pose[id] > 0
       pin.style.transform = 'translate(' + (x - 22) + 'px,' + (y - 22) + 'px)'
     }
     loading.hidden = true

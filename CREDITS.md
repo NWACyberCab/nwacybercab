@@ -18,6 +18,8 @@ Sora and Inter are self-hosted in `fonts/` (latin subset variable woff2, from Go
 
 `vendor/viewroom.js` bundles Three.js r180 (© Ricardo Cabello and contributors, MIT License, https://github.com/mrdoob/three.js/blob/master/LICENSE). The Cybercab on `viewroom.html` is an original procedural model built for this site. Its proportions and moving panels are approximations based on visual references including the [Tesla Cybercab responder guide](https://www.dps.texas.gov/sites/default/files/documents/highwaypatrol/cav/plans/tesla_cybercab_robotaxi.pdf), pages 5, 52 and 55. See vendor/three-LICENSE.txt.
 
+The interior, lettering, lights and door details also use [Auto Zurich close-ups](https://topelectricsuv.com/news/tesla/tesla-cybercab-up-close/) and [Singapore cabin and rear views](https://eevee.sg/first-drives/tesla-cybercab.html) as visual references. All 3D geometry and textures are generated locally. The dashboard uses an illustrative RoboRide interface.
+
 ## React
 
 `vendor/react.production.min.js` and `vendor/react-dom.production.min.js` (React 18.3.1, © Meta Platforms, Inc.) are self-hosted copies, MIT License (https://github.com/facebook/react/blob/main/LICENSE).

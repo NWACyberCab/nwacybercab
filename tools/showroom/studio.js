@@ -1,58 +1,79 @@
-import * as T from 'three'
+﻿import * as T from 'three'
 
-// A high dynamic range studio with large diffusers and narrow rim lights.
-export function studio(scene, renderer) {
+// Separable light falloffs keep the studio map inexpensive on mobile.
+// All intensities in the map are linear. Angles are in radians.
+function lightTent(renderer) {
   const w = 768,
-    h = 384,
-    data = new Float32Array(4 * w * h)
-  const { abs, exp, cos, sin, PI } = Math
-  for (let j = 0, k = 0; j < h; j++)
-    for (let i = 0; i < w; i++, k += 4) {
-      const a = (i / w - 0.5) * 2 * PI,
-        b = (j / h - 0.5) * PI
-      const panel = (x, y, sx, sy, p = 4) =>
-        exp(-(abs(Math.atan2(sin(a - x), cos(a - x)) / sx) ** p) - abs((b - y) / sy) ** p)
-      const floor = 0.04 + 0.19 * exp(-(((b + 0.45) / 0.3) ** 2))
-      const overhead = 0.69 * exp(-(((b - 1.24) / 0.5) ** 2))
-      const key =
-        1.95 * panel(-0.45, 0.95, 1.12, 0.285) +
-        2.3 * panel(2.79, 0.67, 0.74, 0.24) +
-        2.9 * panel(1.31, 0.51, 0.89, 0.17)
-      const strip =
-        3.3 * panel(-1.98, 0.235, 1.24, 0.052) +
-        4.3 * panel(0.32, 0.265, 1.1, 0.044) +
-        3.1 * panel(2.55, 0.14, 0.56, 0.034)
-      const bounce =
-        0.67 * panel(-2.75, -0.12, 0.88, 0.16) +
-        0.71 * panel(1.42, -0.18, 0.75, 0.19) +
-        0.75 * panel(-0.22, -0.25, 0.77, 0.19)
-      const side = 1.65 * panel(-1.23, 0.33, 0.177, 0.6) + 1.59 * panel(2.27, 0.35, 0.09, 0.58)
-      const light =
-        floor +
-        overhead +
-        key +
-        strip +
-        0.82 * bounce +
-        2.65 * panel(1.84, 0.05, 0.76, 0.051) +
-        1.9 * panel(-1.34, 0.09, 0.64, 0.07)
-      data[k] = light + side * 0.82
-      data[k + 1] = light + side * 0.92
-      data[k + 2] = light * 1.13 + side * 1.15
-      data[k + 3] = 1
+    h = 384
+  const data = new Float32Array(4 * w * h)
+  const { abs, PI, exp } = Math
+  const daylight = [1.0, 1.0, 1.18],
+    sky = [0.87, 0.95, 1.22],
+    warm = [1.03, 1.0, 1.06]
+  // A softbox with adjustable edge softness and a falloff along its length.
+  function panel(x, y, sx, sy, intensity, color = daylight, p = 4, ramp = 0) {
+    const horizontal = new Float32Array(w)
+    for (let i = 0; i < w; i++) {
+      const a = ((i + 0.5) / w - 0.5) * 2 * PI
+      const u = (((a - x + 3 * PI) % (2 * PI)) - PI) / sx
+      horizontal[i] = exp(-(abs(u) ** p)) * Math.max(0, 1 + u * ramp)
     }
+    for (let j = 0; j < h; j++) {
+      const b = ((j + 0.5) / h - 0.5) * PI
+      const power = intensity * exp(-(abs((b - y) / sy) ** p))
+      if (power < 0.0001) continue
+      for (let i = 0, k = j * w * 4; i < w; i++, k += 4) {
+        const light = horizontal[i] * power
+        data[k] += light * color[0]
+        data[k + 1] += light * color[1]
+        data[k + 2] += light * color[2]
+        data[k + 3] = 1
+      }
+    }
+  }
+  panel(0, 0, 10, 10, 0.044)
+  panel(0, -0.53, 10, 0.24, 0.145, sky, 2)
+  panel(0, 1.36, 10, 0.53, 0.37, daylight, 2)
+  panel(-1.1, 0.8, 1.28, 0.29, 0.67, daylight, 2, -0.58)
+  panel(1.12, 0.84, 1.42, 0.32, 0.82, daylight, 2, -0.37)
+  panel(0.01, 0.69, 0.68, 0.35, 1.58, warm, 4, 0.58)
+  panel(2.85, 0.7, 0.55, 0.44, 1.48, daylight, 4, 0.66)
+  panel(-2.64, 0.86, 0.43, 0.25, 2.22, daylight, 4, -0.74)
+  // Long diffusers and narrow strip lights reflect in the belt line.
+  panel(-1.47, 0.33, 1.65, 0.113, 2.05, sky, 4, 0.7)
+  panel(1.36, 0.33, 1.42, 0.09, 2.15, sky, 4, 0.35)
+  panel(0.65, 0.008, 1.43, 0.09, 1.35, daylight, 4, -0.76)
+  panel(-2.24, 0.025, 1.37, 0.098, 1.48, daylight, 4, -0.73)
+  panel(0.49, -0.21, 0.82, 0.13, 0.49, warm, 2, -0.5)
+  panel(-2.38, -0.24, 0.94, 0.18, 0.42, warm, 2, -0.75)
+  panel(1.88, -0.17, 0.94, 0.2, 0.43, warm, 2, 0.68)
+  panel(-0.86, -0.12, 0.78, 0.18, 0.45, warm, 2, 0.85)
+  panel(-1.72, 0.51, 0.085, 0.38, 3.2, sky)
+  panel(1.78, 0.41, 0.095, 0.29, 3.3, sky)
+  panel(2.49, 0.76, 0.046, 0.56, 2.6, sky)
+  panel(-0.29, 0.57, 0.055, 0.56, 2.6, sky)
+  panel(0.36, 1.33, 0.31, 0.265, 3.15, daylight, 4, 0.28)
+  panel(2.13, 0.04, 0.051, 0.38, 2.15, warm, 6)
+  panel(-0.57, -0.065, 0.037, 0.22, 1.9, daylight, 6)
+  panel(1.25, -0.023, 0.061, 0.21, 1.78, sky, 6)
+  panel(-1.25, 0.9, 0.21, 0.055, 2.85, daylight, 6)
+  panel(-0.61, 0.85, 0.28, 0.039, 4.15, daylight, 6)
+  panel(-2.38, 1.12, 0.66, 0.051, 2.42, daylight, 6)
   const hdr = new T.DataTexture(data, w, h, T.RGBAFormat, T.FloatType)
   hdr.mapping = T.EquirectangularReflectionMapping
   hdr.needsUpdate = true
   const pm = new T.PMREMGenerator(renderer)
-  scene.environment = pm.fromEquirectangular(hdr).texture
+  const environment = pm.fromEquirectangular(hdr).texture
   pm.dispose()
   hdr.dispose()
-  const key = new T.DirectionalLight(0xfff3e0, 0.86)
-  key.position.set(-3, 6, 4)
-  scene.add(key)
-  const back = new T.DirectionalLight(0xfff6e7, 0.96)
-  back.position.set(1, 3, -5)
-  scene.add(back)
+  return environment
+}
+export function studio(scene, renderer) {
+  scene.environment = lightTent(renderer)
+  const fill = new T.HemisphereLight(0xfff5eb, 0x575364, 0.39)
+  scene.add(fill)
+  const { PI } = Math
+
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 1536
   const c = canvas.getContext('2d')
@@ -69,7 +90,10 @@ export function studio(scene, renderer) {
     c.fillRect(-1, -1, 2, 2)
     c.restore()
   }
-  haze(0, 0, 767, 767, '#a09382aa', '#80796f55')
+  // A satin cyclorama extending outside the turntable.
+  haze(0, 0, 767, 767, '#97938e91', '#85817c58')
+  haze(-274, 0, 510, 670, '#9f948a44', '#92877d18')
+  haze(289, -245, 355, 347, '#afa29834', '#aca29e14')
   for (const [size, color, width] of [
     [529, '#eee0c526', 1],
     [512, '#edcc9066', 1.35],
@@ -86,12 +110,20 @@ export function studio(scene, renderer) {
     c.fillStyle = i % 10 === 0 ? '#f7d388aa' : '#fff7ea45'
     c.fillRect(516, -0.65, i % 10 === 0 ? 10 : 4, 1.3)
   }
-  haze(0, 0, 488, 288, '#000', '#000b')
-  haze(-16, 0, 427, 207, '#000', '#000e')
+  // Broad ambient occlusion, tighter chassis shadow, then the four contact patches.
+  haze(0, 0, 520, 266, '#000f', '#0008')
+  haze(-13, 0, 481, 189, '#000d', '#000d')
+  for (const x of [-212, 0, 194]) haze(x, 0, 239, 202, '#000f', '#000d')
   for (const x of [-1.49, 1.38])
     for (const s of [-1, 1]) {
-      haze(176 * x, 143 * s, 118, 57, '#000', '#0009')
-      haze(176 * x, 143 * s, 46, 28, '#000', '#000e')
+      const a = x * 176,
+        b = s * 141.6
+      haze(a, b, 145, 78, '#000d', '#0006')
+      haze(a, b, 87, 53, '#000e', '#000c')
+      haze(a, b, 36, 27, '#000f', '#000e')
+      haze(a, b, 24, 22, '#000f', '#000f')
+      // Dim return from the painted discs on the satin floor.
+      haze(a, b + s * 43, 86, 41, '#cb9e620b', '#bb8b4b04')
     }
   const tex = new T.CanvasTexture(canvas)
   tex.colorSpace = T.SRGBColorSpace

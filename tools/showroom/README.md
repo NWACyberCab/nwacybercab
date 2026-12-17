@@ -2,7 +2,7 @@
 
 The site serves `viewroom.html` and the checked-in `vendor/viewroom.js` bundle. No build step or external model service is needed on the host.
 
-To change the viewer, edit `viewroom.js` at the repository root. The body, interior and moving assemblies are in `tools/showroom/model.js`. The light sources, reflection map and turntable are in `tools/showroom/studio.js`. These are artistic approximations. The reference material is listed in CREDITS.md.
+To change the viewer, edit `viewroom.js` at the repository root. The body and moving assemblies are in `tools/showroom/model.js`. The seats and dashboard are in `cabin.js`, the lettering and door trim are in `details.js`, and the wheels and tires are in `wheels.js`. The light sources, reflection map and turntable are in `tools/showroom/studio.js`. These are artistic approximations. The reference material is listed in CREDITS.md.
 
 From the repository root with Node.js installed, rebuild after changing the JavaScript.
 
@@ -19,4 +19,5 @@ Commit the updated bundle with the source files. Keep the license file alongside
 - Start a drag on the car, including on a gold marker. Rotate a full turn and verify that dragging leaves the panels closed.
 - Click or tap each door and the rear hatch directly, then on the raised panels to close them.
 - Use the buttons to open all three panels. Check the cabin, cargo bay, front and rear at different elevations.
+- Enter Cabin with a door open. Drag around the interior, switch between Seats and Dashboard, then return to Exterior and confirm the selected door and camera angle are preserved.
 - Check pinch, wheel zoom, full screen, reset, keyboard arrows, reduced motion and the fallback image with WebGL disabled.
