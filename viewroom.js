@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { car } from './tools/showroom/model.js'
-import { studio } from './tools/showroom/studio.js'
+import { studio, cabinBackdrop } from './tools/showroom/studio.js'
 
 const $ = (key) => document.getElementById('cab-' + key)
 const canvas = $('canvas'),
@@ -40,10 +40,12 @@ function init() {
   const model = car(scene)
   const daylight = new T.DirectionalLight(0xffe3c4, 0)
   daylight.position.set(-1.6, 2.4, 1.25)
-  scene.add(daylight)
+  const bounce = new T.HemisphereLight(0xeaeffe, 0xffdec6, 0)
+  scene.add(daylight, bounce)
+  let room
   // Render this exact car into the touchscreen once. Copy the small
   // viewport before the first normal frame, while the WebGL buffer is live.
-  const displayCamera = new T.PerspectiveCamera(15, 1.8, 0.1, 32)
+  const displayCamera = new T.PerspectiveCamera(17.5, 1.8, 0.1, 32)
   displayCamera.position.set(-8, 2.24, 4.7)
   displayCamera.lookAt(0, 0.717, 0)
   renderer.setSize(540, 300, false)
@@ -54,13 +56,17 @@ function init() {
   const caster = new T.Raycaster(),
     mouse = new T.Vector2()
   const ids = Object.keys(names)
+  const sides = ['left', 'right']
+  const actions = new Map()
+  const cabinControls = {}
   const pins = {},
     goal = { left: 0, right: 0, trunk: 0 },
     progress = { ...goal },
     pose = { ...goal }
-  const home = -0.795
+  const home = -0.766
+  const homePitch = 0.156
   let yaw = home,
-    pitch = 0.207,
+    pitch = homePitch,
     zoom = 1,
     aimYaw = yaw,
     aimPitch = pitch,
@@ -78,7 +84,7 @@ function init() {
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(render)
   }
-  function setView(y, p = 0.207, z = 1) {
+  function setView(y, p = homePitch, z = 1) {
     velocity = 0
     aimYaw = yaw + delta(y - yaw)
     aimPitch = p
@@ -101,6 +107,12 @@ function init() {
   function changeRoom(next) {
     if (next === inside) return
     inside = next
+    if (!room) {
+      room = cabinBackdrop()
+      scene.add(room)
+    }
+    room.visible = next
+    bounce.intensity = next ? 0.55 : 0
     model.glass.opacity = next ? 0.19 : 0.86
     daylight.intensity = next ? 0.84 : 0
     scene.environmentIntensity = next ? 0.64 : 1
@@ -110,6 +122,9 @@ function init() {
       pitch = aimPitch = 0.29
       zoom = aimZoom = 1
     } else {
+      for (const { lever, rocker } of Object.values(cabinControls)) {
+        lever.hidden = rocker.hidden = true
+      }
       yaw = aimYaw = exterior.yaw
       pitch = aimPitch = exterior.pitch
       zoom = aimZoom = exterior.zoom
@@ -119,7 +134,9 @@ function init() {
     controls.hidden = next
     $('interior').hidden = !next
     hint.textContent = next ? 'Drag to look around' : 'Drag to rotate'
-    $('status').textContent = next ? 'Cabin view. Drag to look around.' : 'Exterior view.'
+    $('status').textContent = next
+      ? 'Cabin view. Try the switches below the screen or the levers on the armrests.'
+      : 'Exterior view.'
     canvas.focus({ preventScroll: true })
     canvas.style.cursor = 'grab'
     schedule()
@@ -129,7 +146,7 @@ function init() {
   $('dash').onclick = () => setView(Math.PI / 2, 0.29)
   $('seats').onclick = () => setView(-Math.PI / 2, 0.182)
   function tilt(angle) {
-    return inside ? clamp(angle, -0.22, 0.69) : clamp(angle, 0.041, 1.1)
+    return inside ? clamp(angle, -1.06, 1) : clamp(angle, 0.041, 1.1)
   }
   function toggle(id, focus = false) {
     update(id, 1 - goal[id])
@@ -143,14 +160,13 @@ function init() {
     }
     schedule()
   }
-  for (const id of ids) {
+  function makeButton(id, className, activate) {
     const pin = document.createElement('button')
-    pin.className = 'cab-pin'
+    pin.className = className
     pin.hidden = true
     pin.type = 'button'
     stage.appendChild(pin)
-    pins[id] = pin
-    update(id, 0)
+    actions.set(id, activate)
     pin.dataset.panel = id
     pin.onclick = (e) => {
       // Touch browsers may send a delayed click after pointerup, or none
@@ -158,13 +174,40 @@ function init() {
       const released = handledPresses.get(id)
       handledPresses.delete(id)
       if (e.detail && released !== undefined && e.timeStamp - released < 750) return
-      toggle(id)
+      activate()
     }
+    return pin
+  }
+  for (const id of ids) {
+    pins[id] = makeButton(id, 'cab-pin', () => toggle(id))
+    update(id, 0)
     $(id).onclick = () => toggle(id, true)
+  }
+  function setWindow(id, lowered) {
+    const control = cabinControls[id]
+    control.lowered = lowered
+    const label = (lowered ? 'Raise ' : 'Lower ') + id + ' window'
+    control.rocker.title = label
+    control.rocker.setAttribute('aria-label', label)
+    control.rocker.setAttribute('aria-pressed', !!lowered)
+  }
+  for (const id of sides) {
+    const lever = makeButton('lever-' + id, 'cab-switch', () => toggle(id))
+    const rocker = makeButton('window-' + id, 'cab-switch', () => {
+      const control = cabinControls[id]
+      setWindow(id, 1 - control.lowered)
+      $('status').textContent = id + ' window ' + (control.lowered ? 'lowered' : 'raised')
+      // Show the glass moving even when the dashboard fills a phone screen.
+      const turn = w < h ? 1.19 : 0.68
+      setView(Math.PI / 2 + (id === 'left' ? turn : -turn), w < h ? 0.126 : h < 430 ? 0.32 : 0.23)
+    })
+    cabinControls[id] = { lever, rocker, position: 0 }
+    setWindow(id, 0)
   }
   function reset() {
     changeRoom(false)
     for (const id of ids) update(id, 0)
+    for (const id of sides) setWindow(id, 0)
     setView(home)
     $('status').textContent = 'View reset. All panels closed.'
   }
@@ -223,10 +266,18 @@ function init() {
     schedule()
   })
   function hit(x, y) {
-    if (inside) return
     const r = canvas.getBoundingClientRect()
     mouse.set(((x - r.left) / w) * 2 - 1, 1 - ((y - r.top) / h) * 2)
     caster.setFromCamera(mouse, camera)
+    if (inside) {
+      // A zoomed-in physical switch can extend beyond its HTML tap target.
+      for (const id of sides) {
+        const door = model.doors[id]
+        if (caster.intersectObject(door.switch, true).length) return 'window-' + id
+        if (pose[id] === 0 && caster.intersectObject(door.lever, true).length) return 'lever-' + id
+      }
+      return
+    }
     let node = caster.intersectObject(model.root, true)[0]?.object
     while (node) {
       if (node.userData.part) return node.userData.part
@@ -296,7 +347,7 @@ function init() {
     canvas.style.cursor = 'grab'
     if (tap && (handlePin || !prev.panel)) {
       const id = prev.panel || hit(e.clientX, e.clientY)
-      if (id) toggle(id)
+      if (id) actions.get(id)()
     }
     if (smallMotion.matches || e.timeStamp - prev.time > 60 || e.type !== 'pointerup') velocity = 0
     drag = false
@@ -304,15 +355,69 @@ function init() {
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
     stage.addEventListener(type, finish)
-  canvas.addEventListener(
+  stage.addEventListener(
     'wheel',
     (e) => {
+      if (e.target !== canvas && !e.target.dataset.panel) return
       if (!e.ctrlKey && ((e.deltaY > 0 && aimZoom <= 0.74) || (e.deltaY < 0 && aimZoom >= 2.05))) return
       e.preventDefault()
       magnify(Math.exp(-clamp(e.deltaY, -150, 150) * (e.ctrlKey ? 0.008 : 0.0016)))
     },
     { passive: false },
   )
+  function animateControls(dt) {
+    for (const id of sides) {
+      const door = model.doors[id],
+        control = cabinControls[id]
+      const angle = (progress[id] * Math.PI) / 0.34
+      door.hinge.rotation.z = goal[id] && angle < Math.PI ? 0.27 * Math.sin(angle) : 0
+      const amount = control.lowered - control.position
+      if (!amount) continue
+      control.position += smallMotion.matches ? amount : clamp(amount, -dt / 1050, dt / 1050)
+      const moved = 1 - Math.abs(control.lowered - control.position)
+      const press = Math.sin(Math.PI * Math.min(1, moved * 3.4))
+      door.switch.rotation.z = (control.lowered ? -0.2 : 0.17) * press
+      door.setGlass(control.position ** 2 * (3 - 2 * control.position))
+      schedule()
+    }
+  }
+  function positionControls() {
+    if (!inside) return
+    const point = new T.Vector3()
+    const center = new T.Vector3()
+    const project = (pin, visible, rocker = false) => {
+      pin.style.opacity = drag ? '0' : ''
+      if ([...pointers.values()].some((p) => p.panel === pin.dataset.panel)) return
+      point.project(camera)
+      let x = ((point.x + 1) * w) / 2
+      const y = ((1 - point.y) * h) / 2
+      // Expand both small rockers to separate, fingertip-sized targets.
+      if (rocker) x = center.x + Math.sign(x - center.x) * Math.max(22, Math.abs(x - center.x))
+      pin.hidden = !visible || drag || Math.abs(point.z) > 1 || x < 16 || x > w - 16 || y < 16 || y > h - 16
+      if (!pin.hidden) pin.style.transform = 'translate(' + (x - 22) + 'px,' + (y - 22) + 'px)'
+    }
+    model.doors.left.switch.parent.getWorldPosition(center).project(camera)
+    center.x = ((center.x + 1) * w) / 2
+    for (const id of sides) {
+      const { rocker, lever } = cabinControls[id]
+      model.doors[id].switch.getWorldPosition(point)
+      project(rocker, Math.sin(yaw) > 0.22, true)
+      point.copy(model.doors[id].anchor)
+      project(lever, pose[id] === 0 || pose[id] === 1)
+      if (lever.hidden || lever.getAttribute('aria-pressed') === String(!!goal[id])) continue
+      lever.className = goal[id] ? 'cab-pin' : 'cab-switch'
+      lever.title = goal[id] ? 'Close ' + names[id] : 'Lift ' + names[id] + ' lever'
+      lever.setAttribute('aria-label', lever.title)
+      lever.setAttribute('aria-pressed', !!goal[id])
+    }
+    if (drag) return
+    const verb = stage.querySelector('.tap').textContent
+    const switches = sides.some((id) => !cabinControls[id].rocker.hidden)
+    const lever = sides.some((id) => !goal[id] && !cabinControls[id].lever.hidden)
+    const suggestion = lever && Math.sin(yaw) < 0.9 ? ' the door lever' : switches ? ' a window switch' : ''
+    const text = 'Drag to look around' + (suggestion ? ' · ' + verb + suggestion : '')
+    if (hint.textContent !== text) hint.textContent = text
+  }
   function render(now) {
     frame = 0
     const dt = Math.min(50, now - last)
@@ -350,6 +455,7 @@ function init() {
       }
       pose[id] = progress[id] ** 2 * (3 - 2 * progress[id])
     }
+    animateControls(dt)
     model.pose(pose)
     const doors = Math.max(pose.left, pose.right),
       open = Math.max(doors, pose.trunk)
@@ -376,12 +482,14 @@ function init() {
       const look = Math.cos(pitch)
       camera.clearViewOffset()
       camera.near = 0.018
-      camera.fov = (2 * Math.atan((mobile ? 1.18 : 0.74) / zoom) * 180) / Math.PI
+      const field = mobile ? 1.14 - 0.24 * Math.max(0, front) : clamp((1.15 * h) / w, 0.64, 0.93)
+      camera.fov = (2 * Math.atan(field / zoom) * 180) / Math.PI
       camera.position.set(-0.186 + 0.427 * front, 1.09, 0)
       camera.lookAt(camera.position.x - front * look, 1.09 - Math.sin(pitch), -Math.cos(yaw) * look)
     } else camera.near = 0.1
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
+    positionControls()
     for (const id of ids) {
       const pin = pins[id]
       // Avoid detaching or moving a pressed button during a drag or pinch.

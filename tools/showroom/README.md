@@ -21,4 +21,5 @@ Commit the updated bundle with the source files. Keep the license file alongside
 - Click or tap each door and the rear hatch directly, then on the raised panels to close them.
 - Use the buttons to open all three panels. Check the cabin, cargo bay, front and rear at different elevations.
 - Enter Cabin with a door open. Drag around the interior, switch between Seats and Dashboard, then return to Exterior and confirm the selected door and camera angle are preserved.
+- In Cabin, try each window switch below the screen. The glass should lower partway, with the rear quarter glass fixed. Tap the corresponding armrest lever to open the door, then the minus to close it. Return to Dashboard and press the same switch to raise the window. Reset should close both windows and all panels.
 - Check pinch, wheel zoom, full screen, reset, keyboard arrows, reduced motion and the fallback image with WebGL disabled.

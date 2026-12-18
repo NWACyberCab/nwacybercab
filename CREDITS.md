@@ -20,6 +20,8 @@ Sora and Inter are self-hosted in `fonts/` (latin subset variable woff2, from Go
 
 The interior, lettering, lights and door details also use [Auto Zurich close-ups](https://topelectricsuv.com/news/tesla/tesla-cybercab-up-close/) and [Singapore cabin and rear views](https://eevee.sg/first-drives/tesla-cybercab.html) as visual references. All 3D geometry and textures are generated locally. The dashboard uses an illustrative RoboRide interface.
 
+The production cabin details follow Tesla’s [Cybercab overview](https://www.tesla.com/robotaxi/riderguides/cybercab/en_us/GUID-669E83C2-E7DE-40F4-9DBD-C9A32E7F6DFF.html), [window controls](https://www.tesla.com/robotaxi/riderguides/cybercab/en_us/GUID-6F69AA03-D383-4449-8333-940EBF01056D.html) and the [door lever illustration](https://www.dps.texas.gov/sites/default/files/documents/highwaypatrol/cav/plans/tesla_cybercab_robotaxi.pdf#page=51). The 21-inch display uses an estimated 16∶10 aspect ratio. The camera housings and front end also reference [MotorTrend photos](https://www.motortrend.com/news/tesla-cybercab-first-look-no-steering-wheel-no-brake-pedal-no-problem) and [production design updates](https://www.teslarati.com/production-ready-tesla-cybercab-hits-showroom-floor-in-san-jose/).
+
 ## React
 
 `vendor/react.production.min.js` and `vendor/react-dom.production.min.js` (React 18.3.1, © Meta Platforms, Inc.) are self-hosted copies, MIT License (https://github.com/facebook/react/blob/main/LICENSE).

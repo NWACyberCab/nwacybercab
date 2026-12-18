@@ -68,6 +68,58 @@ function lightTent(renderer) {
   hdr.dispose()
   return environment
 }
+// Soft-focus panorama seen through the glass. The studio remains fixed as
+// the passenger turns and the window edge moves across the light panels.
+export function cabinBackdrop() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 1536
+  canvas.height = 768
+  const c = canvas.getContext('2d')
+  const wall = c.createLinearGradient(0, 0, 0, 768)
+  for (const [t, color] of [
+    [0, '#373638'],
+    [0.27, '#625d5b'],
+    [0.4, '#a99b8d'],
+    [0.51, '#cbbba7'],
+    [0.538, '#756a63'],
+    [0.554, '#8d8077'],
+    [0.69, '#554f4a'],
+    [1, '#332e2c'],
+  ])
+    wall.addColorStop(t, color)
+  c.fillStyle = wall
+  c.fillRect(0, 0, 1536, 768)
+  function panel(x, y, w, h, color, blur) {
+    const light = c.createLinearGradient(x, 0, x + w, 0)
+    light.addColorStop(0, '#fff6df00')
+    light.addColorStop(0.5, color)
+    light.addColorStop(1, '#fff6df00')
+    c.filter = 'blur(' + blur + 'px)'
+    c.fillStyle = light
+    c.fillRect(x, y, w, h)
+  }
+  for (let i = -1; i < 5; i++) {
+    const x = i * 384
+    panel(x - 167, 268, 273, 146, '#fff6e0b8', 23)
+    panel(x - 114, 294, 28, 112, '#fffbeccf', 6)
+    panel(x - 80, 294, 23, 112, '#fffbeccf', 6)
+    panel(x + 85, 265, 117, 158, '#473d3a91', 17)
+    panel(x + 12, 410, 191, 23, '#f7d1a28f', 8)
+    panel(x - 145, 419, 112, 147, '#e5d6c644', 17)
+  }
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.wrapS = T.RepeatWrapping
+  const room = new T.Mesh(
+    new T.SphereGeometry(12, 48, 32),
+    new T.MeshBasicMaterial({ map, side: T.BackSide, toneMapped: false, depthWrite: false }),
+  )
+  room.position.y = 1.09
+  room.rotation.y = -0.27
+  room.renderOrder = -2
+  return room
+}
+
 export function studio(scene, renderer) {
   scene.environment = lightTent(renderer)
   const fill = new T.HemisphereLight(0xfff5eb, 0x575364, 0.39)

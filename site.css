@@ -239,6 +239,10 @@ a.email{overflow-wrap:anywhere;word-break:break-word}
 .cab-pin::after{content:"+";position:absolute;color:#201d16;font:500 22px/1 Inter}
 .cab-pin[aria-pressed=true]::after{content:"−"}
 .cab-stage .cab-pin:hover::before{background:#ffda82}
+.cab-stage .cab-switch{touch-action:none;position:absolute;top:0;left:0;width:44px;height:44px;border-radius:12px}
+.cab-stage .cab-switch:focus-visible{outline:2px solid var(--gold);background:#e8b74e24}
+@media (hover:hover){.cab-stage .cab-switch:hover{box-shadow:inset 0 0 0 1px #ffdf9177;background:#e8b74e1a}}
+.cab-stage .cab-utilities,.cab-stage .cab-bottom{z-index:2}
 .cab-stage [hidden]{display:none}
 .cab-note{text-align:center;margin:0;padding:22px;color:#b9b4aa;font-size:12px}
 .cab-loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;color:white;margin:0;width:90%}
@@ -276,6 +280,9 @@ a.email{overflow-wrap:anywhere;word-break:break-word}
 .cab-stage.inside .cab-bottom{bottom:3%}
 .cab-stage.inside .cab-bottom::before{content:"";position:absolute;bottom:-12vh;height:38vh;z-index:-1;left:50%;width:100vw;transform:translateX(-50%);background:linear-gradient(transparent,#070604e8);pointer-events:none}
 .cab-stage.inside .cab-utilities button{background:#131211d9}
+@media(min-width:761px) and (min-height:501px){
+ .cab-stage.inside .cab-utilities{display:flex;top:4%;right:3%;transform:none}
+}
 @media(max-width:760px){
  .cab-controls:not(#cab-interior) button{width:25%}
  .cab-stage.inside .cab-utilities{top:3%}
