@@ -480,8 +480,8 @@ function display() {
   c.restore()
   stroke('M19 260Q176 220 201 118Q243 30 295 114 M75 78L170 281', '#626571', 5)
   const route = 'M64 242 L144 200 L124 161 L178 132 L165 108'
-  stroke(route, '#17345b', 10)
-  stroke(route, '#4d9afa', 6)
+  stroke(route, '#5b4017', 10)
+  stroke(route, '#ffca50', 6)
   dot(64, 242, 10, '#fff')
   dot(64, 242, 6, '#4d9afa')
   dot(165, 108, 8, '#f76864')
