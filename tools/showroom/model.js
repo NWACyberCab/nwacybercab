@@ -1,3 +1,5 @@
+import { starlink } from './starlink.js'
+import { cargoBay } from './cargo.js'
 import { cabin } from './cabin.js'
 import { letteringOn, plate, doorTrim, centerCameras, sideCameras, windshieldCamera } from './details.js'
 import { wheel } from './wheels.js'
@@ -115,7 +117,7 @@ const white = lit(0xf3fbff),
   red = lit(0xff3330),
   orange = lit(0xe99132)
 const charcoal = finish(0x262527, 0, 0.84, { envMapIntensity: 0.32 })
-const headliner = finish(0x888683, 0, 0.94, { envMapIntensity: 0.56 })
+const headliner = finish(0x777778, 0, 0.91, { envMapIntensity: 0.56 })
 const wheels = [
   [-1.49, 0.384, 0.439],
   [1.38, 0.414, 0.466],
@@ -377,10 +379,10 @@ const cameraHelpers = { surface, mesh, gold, gloss, seal, dark, line, box }
 function side(g, d, sign) {
   for (const [x, r, a] of wheels) {
     wheel(g, x, r, a, { T, mesh, group, finish, line, surface, gold, black, width, base, lerp })
-    surface(g, gold, 96, 10, (u, v) => {
+    surface(g, gold, 96, 18, (u, v) => {
       const X = x - a * cos(u * PI),
         Y = r + a * sin(u * PI)
-      return low(X, lerp(Y, crease(X), v))
+      return low(X, lerp(max(base(X), Y), crease(X), v))
     })
   }
   const A = (t) => -1.018 + 0.188 * t ** 1.7,
@@ -389,16 +391,19 @@ function side(g, d, sign) {
     const x = lerp(A(t), B(t), u)
     return low(x, lerp(base(x), crease(x), t))
   }
-  // Vertical patches at either side of the arch radii.
-  for (const [l, h] of [
-    [() => -2.02, () => -1.929],
-    [() => -1.051, A],
-    [B, () => 0.914],
-    [() => 1.846, () => 2.13],
+  // Share all 18 arch-edge vertices with the adjoining bodywork, then
+  // use two rows to reach the lower sill. This seals the vertical seams.
+  for (const [l, h, wheelY, archAtRight] of [
+    [() => -2.02, () => -1.929, wheels[0][1], true],
+    [() => -1.051, A, wheels[0][1], false],
+    [B, () => 0.914, wheels[1][1], true],
+    [() => 1.846, () => 2.13, wheels[1][1], false],
   ]) {
     surface(g, gold, 12, 20, (u, t) => {
       const x = lerp(l(t), h(t), u)
-      return low(x, lerp(base(x), crease(x), t))
+      const start = max(base(x), wheelY)
+      const y = t < 0.1 ? lerp(base(x), start, t * 10) : lerp(start, crease(x), (t - 0.1) / 0.9)
+      return low(x, lerp(lerp(base(x), crease(x), t), y, archAtRight ? u : 1 - u))
     })
     surface(g, dark, 10, 6, (u, v) => {
       const x = lerp(l(0), h(0), u)
@@ -473,6 +478,22 @@ function side(g, d, sign) {
   line(g, orange, 0.004, (u) => low(-1.935, 0.32 + u * 0.169))
   return { ...release, setGlass: movingGlass(d) }
 }
+const roof = (x, t) => {
+  const p = roofEdge(x)
+  const k = clamp((2.13 - x) / 1.1)
+  return [
+    x - 0.056 * (1 - t * t) * clamp((0.88 - x) / 1.04) + 0.062 * (1 - t * t) * (1 - k),
+    p[1] + (0.031 + 0.012 * (1 - k)) * (1 - t * t),
+    p[2] * t,
+  ]
+}
+
+const tail = (t, v) => {
+  const p = roof(2.13, t)
+  const q = low(2.13, base(2.13))
+  const y = lerp(p[1], q[1], v)
+  return [p[0] + (0.011 * sin(v * PI) - 0.046 * bump(v - 0.188, 0.049)) * (1 - t ** 6), y, t * width(2.13, y)]
+}
 function canopy(g, hatch) {
   const windshield = (u, t) => {
     const x = lerp(-1, -0.16, u)
@@ -500,15 +521,6 @@ function canopy(g, hatch) {
   surface(g, gloss, 4, 44, (u, v) => trim(u * 0.06, v))
   surface(g, gloss, 4, 44, (u, v) => trim(1 - u * 0.049, v))
   surface(g, gloss, 48, 4, (u, v) => trim(u, 1 - v * 0.045))
-  const roof = (x, t) => {
-    const p = roofEdge(x)
-    const k = clamp((2.13 - x) / 1.1)
-    return [
-      x - 0.056 * (1 - t * t) * clamp((0.88 - x) / 1.04) + 0.062 * (1 - t * t) * (1 - k),
-      p[1] + (0.031 + 0.012 * (1 - k)) * (1 - t * t),
-      p[2] * t,
-    ]
-  }
   for (const [start, end, parent] of [
     [-0.16, 0.88, g],
     [0.88, 2.13, hatch],
@@ -545,7 +557,21 @@ function canopy(g, hatch) {
     const end = [0.576 + 0.214 * u, 0.827, 0.707]
     return mix(end, p, v)
   })
-  surface(g, charcoal, 28, 2, (u, v) => mix(lining(0, u), [-0.894, 0.828, 0.756 + 0.011 * u], v))
+  // Round the A-pillar feet onto the instrument panel. A continuous
+  // rear liner keeps the cabin sealed even at steep over-the-shoulder angles.
+  surface(g, charcoal, 28, 8, (u, v) => {
+    const p = mix(lining(0, u), [-0.913 + 0.084 * u, 0.893, 0.71 + 0.059 * u], v)
+    p[2] -= 0.008 * sin(PI * v)
+    return p
+  })
+  surface(g, charcoal, 20, 6, (u, v) => {
+    const p = lining(0.074 * u, 0)
+    return mix(p, [-0.98 + 0.081 * u, 0.934, 0.666 + 0.081 * (1 - (1 - u) ** 3)], v)
+  })
+  surface(g, charcoal, 24, 6, (u, v) => mix([0.798, 1.365, 0.64 * u], [0.794, 1.275, 0.664 * u], v))
+  surface(g, charcoal, 28, 6, (u, v) =>
+    mix([0.794, 0.775 + 0.557 * u, 0.58], [0.593, 0.775 + 0.535 * u, 0.722 - 0.061 * u ** 3], v),
+  )
   surface(g, dark, 40, 4, (u, v) => mix(hoodEnd(u), [-0.956, 0.932, 0.784 * u], v))
   // Close the shoulder under the rear quarter glass with a continuous
   // transverse profile that eases out into the trailing edge of the hatch.
@@ -576,24 +602,19 @@ function canopy(g, hatch) {
       const p = roof(x, Math.abs(z) / roofEdge(x)[2])
       return [p[0] + 0.001, p[1] + 0.002, z]
     })
-  const tail = (t, v) => {
-    const p = roof(2.13, t)
-    const q = low(2.13, base(2.13))
-    const y = lerp(p[1], q[1], v)
-    return [
-      p[0] + (0.011 * sin(v * PI) - 0.046 * bump(v - 0.188, 0.049)) * (1 - t ** 6),
-      y,
-      t * width(2.13, y),
-    ]
-  }
   surface(hatch, gold, 36, 52, tail)
 
-  // A dark upper blade shields the recessed red LED strip.
+  // The smoked lens sits inside a dark recess, below a projecting upper lip.
+  surface(hatch, seal, 60, 12, (t, v) => {
+    const p = tail(t, 0.142 + 0.126 * v)
+    p[0] += 0.002
+    return p
+  })
   for (const [a, b, mat, off] of [
     [0.002, 0.16, gloss, 0.006],
     [0.051, 0.124, dark, 0.008],
-    [0.132, 0.169, red, 0.009],
-    [0.149, 0.156, lit(0xff9778), 0.01],
+    [0.144, 0.164, red, 0.009],
+    [0.148, 0.153, lit(0xff795b), 0.01],
   ]) {
     surface(hatch, mat, 64, 6, (u, v) => {
       const t = off > 0.008 ? u * 0.971 : u
@@ -614,16 +635,16 @@ function canopy(g, hatch) {
   grad.width = 128
   grad.height = 128
   const ctx = grad.getContext('2d')
-  const fade = ctx.createLinearGradient(0, 0, 0, 128)
-  fade.addColorStop(0, '#fff0')
-  fade.addColorStop(0.64, '#ffffff20')
-  fade.addColorStop(0.95, '#fff9')
+  const fade = ctx.createLinearGradient(0, 128, 0, 0)
+  fade.addColorStop(0, '#fff9')
+  fade.addColorStop(0.48, '#ffffff43')
+  fade.addColorStop(0.87, '#ffffff20')
   fade.addColorStop(1, '#fff0')
   ctx.fillStyle = fade
   ctx.fillRect(0, 0, 128, 128)
   halo.map = new T.CanvasTexture(grad)
   surface(hatch, halo, 58, 12, (u, v) => {
-    const p = tail(u * 0.975, 0.161 + v * 0.115)
+    const p = tail(u * 0.975, 0.158 + v * 0.111)
     p[0] += 0.008
     return p
   })
@@ -651,45 +672,29 @@ function canopy(g, hatch) {
     return [p[0] + 0.029 * sin(PI * v) - 0.012 * v, p[1] - 0.208 * v, p[2] - 0.057 * t * v]
   }
   surface(g, dark, 56, 12, bumper)
-  surface(g, gloss, 56, 2, (t, v) => bumper(t, v * 0.15))
-  surface(g, red, 30, 2, (t, v) => {
-    let p = bumper(0.56 + t * 0.41, 0.035 + v * 0.05)
+  surface(g, gloss, 56, 4, (t, v) => {
+    const p = bumper(t, v * 0.15)
+    p[0] += 0.0016
+    return p
+  })
+  surface(g, seal, 30, 2, (t, v) => {
+    let p = bumper(0.38 + t * 0.599, 0.011 + v * 0.093)
     p[0] += 0.003
+    return p
+  })
+  surface(g, lit(0x88221c), 24, 2, (t, v) => {
+    const p = bumper(0.744 + t * 0.232, 0.024 + v * 0.071)
+    p[0] += 0.004
     return p
   })
   line(g, seal, 0.012, (t) => bumper(t, 1))
   line(g, gloss, 0.005, (t) => bumper(t, 0.927), 54)
   line(g, seal, 0.003, (t) => bumper(0.877, 0.18 + 0.612 * t))
-  line(g, lit(0xa11a11), 0.013, (t) => {
+  line(g, lit(0x751914), 0.009, (t) => {
     const p = low(1.875 + t * 0.255, base(1.875 + t * 0.255))
     p[2] += 0.002
     return p
   })
-  // Cargo opening, inner wheel housings and weather stripping
-  const sidewall = (u, v) => {
-    const x = lerp(0.88, 2.13, u)
-    const edge = roofEdge(x)
-    edge[1] -= 0.048
-    edge[2] -= 0.024
-    const p = mix([x, 0.456, 0.614], edge, v)
-    p[0] -= 0.071 * u ** 6
-    p[2] -= 0.102 * sin(PI * v) * bump(x - 1.38, 0.48)
-    return p
-  }
-  surface(g, charcoal, 48, 10, sidewall)
-  line(g, seal, 0.014, (u) => sidewall(u, 1))
-  surface(g, dark, 48, 1, (u, v) => mix(sidewall(u, 1), roofEdge(lerp(0.88, 2.13, u)), v))
-  line(g, seal, 0.013, (v) => sidewall(1, v))
-  line(g, seal, 0.018, (t) => [2.13, 0.456, 0.614 * t])
-  surface(g, dark, 12, 8, (u, v) => {
-    const p = mix(sidewall(1, u), tail(1, 1 - u), v)
-    p[0] -= 0.041
-    return p
-  })
-  // Molded cargo trim with recessed task lights.
-  box(g, dark, [1.592, 0.756, 0.574], [0.222, 0.074, 0.029], 0.014).rotation.y = -0.17
-  box(g, white, [1.592, 0.747, 0.559], [0.147, 0.013, 0.009], 0.004).rotation.y = -0.17
-  for (let i = 0; i < 10; i++) box(g, dark, [1.45, 0.46, 0.026 + i * 0.061], [1.29, 0.012, 0.051], 0.005)
 }
 
 export function car(scene) {
@@ -701,7 +706,7 @@ export function car(scene) {
   const lid = group(hinge, -0.88, -1.371, 0)
   hinge.userData.part = 'trunk'
   pivots.trunk = hinge
-  markers.trunk = group(lid, 1.308, 1.327, 0)
+  markers.trunk = group(lid, 2.196, 0.786, 0)
   for (const s of [1, -1]) {
     const sideGroup = group(root)
     sideGroup.scale.z = s
@@ -734,34 +739,44 @@ export function car(scene) {
   box(root, seal, [-1.595, 0.458, 0], [0.89, 0.425, 1.31], 0.097)
   box(root, charcoal, [1.514, 0.357, 0], [1.245, 0.178, 1.368], 0.046)
   box(root, charcoal, [0.845, 0.849, 0], [0.09, 1.019, 1.305], 0.041)
-  for (let i = -10; i <= 10; i++) box(root, dark, [0.893, 0.86, i * 0.056], [0.014, 0.747, 0.041], 0.006)
   centerCameras(root, lid, cameraHelpers)
-  box(lid, gloss, [2.118, 0.493, 0], [0.139, 0.065, 0.106])
   plate(root, { box, mesh, gloss, dark, chrome })
-  // Fluted inside finish and latch surround attached to the liftgate.
-  box(lid, seal, [2.089, 0.599, 0], [0.029, 0.165, 0.579], 0.013)
-  box(lid, dark, [2.07, 0.598, 0], [0.018, 0.119, 0.516], 0.008)
-  box(lid, gloss, [2.053, 0.581, 0], [0.026, 0.039, 0.148], 0.009)
+  cargoBay(root, lid, {
+    group,
+    box,
+    mesh,
+    surface,
+    line,
+    finish,
+    lit,
+    black,
+    seal,
+    gloss,
+    dark,
+    chrome,
+    roofEdge,
+    tail,
+  })
   // Electric lift supports are anchored to the wheel housings and lid.
-  const supports = [1, -1].map((s) => {
-    const lower = new T.Vector3(1.317, 0.953, s * 0.589)
-    const strut = mesh(group(root), new T.CylinderGeometry(0.018, 0.018, 1, 14), seal)
-    const rod = mesh(group(root), new T.CylinderGeometry(0.009, 0.009, 1, 14), chrome)
+  function actuator(frame, lower, length, radius) {
+    const strut = mesh(group(frame), new T.CylinderGeometry(radius, radius, 1, 14), seal)
+    const rod = mesh(group(frame), new T.CylinderGeometry(radius / 2, radius / 2, 1, 14), chrome)
     const up = new T.Vector3(0, 1, 0)
     function span(obj, a, b) {
       obj.position.lerpVectors(a, b, 0.5)
       obj.scale.y = a.distanceTo(b)
       obj.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize())
     }
-    return () => {
-      const upper = new T.Vector3(1.753, 1.058, s * 0.61)
-        .sub(hinge.position)
-        .applyQuaternion(hinge.quaternion)
-        .add(hinge.position)
-      const mid = lower.clone().lerp(upper, 0.324 / lower.distanceTo(upper))
+    return (upper) => {
+      const mid = lower.clone().lerp(upper, length / lower.distanceTo(upper))
       span(strut, lower, mid)
       span(rod, mid, upper)
     }
+  }
+  const supports = [1, -1].map((s) => {
+    const extend = actuator(root, new T.Vector3(1.317, 1.187, s * 0.599), 0.324, 0.018)
+    const joint = new T.Vector3(1.753, 1.048, s * 0.599).sub(hinge.position)
+    return () => extend(joint.clone().applyQuaternion(hinge.quaternion).add(hinge.position))
   })
   // Short linkages remain attached to both ends while the dihedral panels travel.
   const links = ['left', 'right'].map((id) => {
@@ -769,15 +784,24 @@ export function car(scene) {
       frame = pivot.parent
     const socket = new T.Vector3(-0.906, 0.844, 0.833)
     const link = mesh(group(frame), new T.CylinderGeometry(0.024, 0.023, 1, 12), dark)
+    // Powered door stay, with its cylinder low in the forward jamb.
+    const foot = new T.Vector3(-0.962, 0.425, 0.864)
+    const tip = new T.Vector3(0.011, -0.105, -0.032)
+    const extend = actuator(frame, foot, 0.255, 0.016)
+    box(frame, dark, foot.toArray(), [0.061, 0.069, 0.061], 0.014)
+    mesh(frame, new T.SphereGeometry(0.024, 12, 8), gloss, ...foot.toArray())
+    mesh(pivot, new T.SphereGeometry(0.021, 12, 8), seal, ...tip.toArray())
     const axle = new T.Vector3(0, 1, 0)
     mesh(frame, new T.SphereGeometry(0.039, 14, 10), gloss, ...socket.toArray())
     return () => {
+      extend(tip.clone().applyQuaternion(pivot.quaternion).add(pivot.position))
       const point = new T.Vector3(0.049, 0.029, -0.053).applyQuaternion(pivot.quaternion).add(pivot.position)
       link.position.lerpVectors(socket, point, 0.5)
       link.scale.y = socket.distanceTo(point)
       link.quaternion.setFromUnitVectors(axle, point.sub(socket).normalize())
     }
   })
+  const terminal = starlink(lid, { group, mesh, surface, finish, dark, seal, gloss, roof, roofEdge })
   const screen = cabin(root, {
     T,
     group,
@@ -790,7 +814,6 @@ export function car(scene) {
     dark,
     charcoal,
     gloss,
-    chrome,
     seal,
     black,
     lerp,
@@ -808,6 +831,7 @@ export function car(scene) {
     markers,
     doors,
     screen,
+    terminal,
     glass,
     pose(values) {
       for (const id of ['left', 'right']) {

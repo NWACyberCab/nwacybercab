@@ -284,7 +284,7 @@ a.email{overflow-wrap:anywhere;word-break:break-word}
  .cab-stage.inside .cab-utilities{display:flex;top:4%;right:3%;transform:none}
 }
 @media(max-width:760px){
- .cab-controls:not(#cab-interior) button{width:25%}
+ .cab-controls:not(#cab-interior) button{flex:1 1 0;min-width:0}
  .cab-stage.inside .cab-utilities{top:3%}
  .cab-stage.inside .cab-bottom{bottom:2%}
 }
@@ -295,3 +295,56 @@ a.email{overflow-wrap:anywhere;word-break:break-word}
 
 .cab-stage.inside{background:radial-gradient(ellipse at 34% 53%,#ffdb95,#e2b684 37%,#8f7366 79%,#5e524c)}
 .cab-stage.inside::before{background:linear-gradient(0deg,#49382c88,transparent 45%)}
+
+/* Starlink view uses the same WebGL scene, orbit controls and liftgate. */
+.cab-stage.inspecting>.cab-title,.cab-stage.inspecting .cab-hint b,.cab-stage.inspecting .cab-hint>span:last-child{display:none}
+.cab-feature{position:absolute;inset:0;pointer-events:none;background:linear-gradient(#090a0de0,#090a0d5e 18%,transparent 31%,transparent 66%,#08090bec);z-index:1}
+.cab-feature .cab-title{top:4.5%;text-shadow:0 2px 10px #0008}
+.cab-feature h2{font:560 clamp(28px,5.4vh,58px)/1.06 Sora,sans-serif;letter-spacing:-.05em;margin:10px 0 8px}
+.cab-feature p{margin:0 auto;color:#ece9e3;font-size:clamp(12px,1.55vh,16px)}
+#cab-callouts{position:absolute;inset:0;margin:0;padding:0;list-style:none}
+#cab-callouts li{position:absolute;left:0;top:-15px;display:flex;align-items:center;height:30px;padding:0 12px;white-space:nowrap;color:#fff8eb;background:#131211ed;border:1px solid #ffffff4d;border-radius:9px;font:500 13px Inter,sans-serif;box-shadow:0 3px 15px #0003}
+#cab-callouts li::before,#cab-callouts li::after{content:"";display:block;position:absolute;right:100%;top:50%;transform-origin:center right;transform:rotate(var(--angle))}
+#cab-callouts li::before{height:1px;width:var(--span);background:#f5cf7e;box-shadow:0 1px 2px #0008}
+#cab-callouts li::after{width:7px;height:7px;background:var(--gold);margin-top:-3px;transform:rotate(var(--angle)) translateX(calc(3px - var(--span)));border-radius:50%;box-shadow:0 0 0 2px #181412b3,0 0 0 5px #f8e4b639}
+.cab-stage.inspecting .cab-utilities button{background:#161511cc}
+.cab-stage.inspecting .cab-bottom{bottom:3%}
+.cab-stage.inspecting .cab-hint{color:#fff5e6}
+@media(max-width:760px){
+  #cab-exterior button{width:20%;font-size:clamp(10px,2.94vw,12px)}
+  #cab-layers button{width:33.333%}
+  #cab-callouts li{font-size:11px;padding:0 8px;height:26px;top:-13px}
+  .cab-feature .cab-title{top:6%}
+  .cab-feature p{max-width:88vw;font-size:clamp(11px,3.1vw,14px)}
+}
+@media(max-width:760px) and (orientation:portrait){
+  .cab-stage.inspecting .cab-utilities{top:20%;display:flex;left:50%;right:auto;transform:translateX(-50%)}
+  .cab-feature{background:linear-gradient(#08090ded 0%,#09090b96 18%,transparent 36%,transparent 64%,#08090be8 97%)}
+}
+@media(max-width:760px) and (max-height:700px) and (orientation:portrait){
+  .cab-feature .cab-title{top:2.8%}
+  .cab-feature h2{font-size:25px;margin:4px 0}
+  .cab-feature .cab-title div{display:none}
+  .cab-stage.inspecting .cab-utilities{top:15%}
+}
+@media(max-height:520px) and (orientation:landscape){
+  .cab-stage.inspecting .cab-bottom{bottom:1%}
+  .cab-stage.inspecting .cab-hint,.cab-feature .cab-title div,.cab-feature p{display:none}
+  .cab-feature .cab-title{top:7%;left:3%;width:auto}
+  .cab-feature .cab-title::after{content:"Illustrative layers";display:block;font:500 11px Inter,sans-serif;color:#e0d8c8;text-align:left;margin-top:4px}
+  .cab-feature h2{margin:0;font-size:clamp(16px,3vw,24px)}
+  #cab-exterior{width:min(80vw,660px);margin:auto}
+  #cab-exterior button{width:20%;gap:4px}
+  #cab-exterior svg{width:24px}
+  #cab-layers{width:min(77vw,460px)}
+  #cab-layers button{width:33.333%}
+  #cab-callouts li{height:24px;top:-12px;padding:0 7px;font-size:11px}
+}
+@media(max-width:590px) and (orientation:landscape){
+  #cab-exterior svg,#cab-layers svg{display:none}
+}
+@media(max-height:604px) and (orientation:portrait){
+  .cab-stage{min-height:390px}
+  .cab-stage .cab-bottom{bottom:2%}
+  .cab-stage.inspecting .cab-hint{margin-bottom:4px}
+}

@@ -177,7 +177,7 @@ export function wheel(g, x, r, a, helpers) {
   const recess = x < 0 ? 0.751 : 0.697
   const arch = (u) => {
     const X = x + a * cos(PI * u),
-      Y = r + a * sin(PI * u)
+      Y = max(base(X), r + a * sin(PI * u))
     return [X, Y, width(X, Y)]
   }
   surface(g, black, 96, 1, (u, v) => [x + a * cos(PI * u) * v, r + a * sin(PI * u) * v, recess])

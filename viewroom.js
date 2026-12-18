@@ -103,7 +103,7 @@ function init() {
   let inside = false,
     exterior
   const hint = stage.querySelector('.cab-hint>span')
-  const controls = $('left').parentElement
+  const controls = $('exterior')
   function changeRoom(next) {
     if (next === inside) return
     inside = next
@@ -145,14 +145,115 @@ function init() {
   $('outside').onclick = () => changeRoom(false)
   $('dash').onclick = () => setView(Math.PI / 2, 0.29)
   $('seats').onclick = () => setView(-Math.PI / 2, 0.182)
+  let detail = null,
+    separated = false,
+    lift = 0
+  const instructions = canvas.getAttribute('aria-label')
+  const callouts = $('callouts')
+  function showLayers(value) {
+    separated = value
+    $('assembled').setAttribute('aria-pressed', !value)
+    $('exploded').setAttribute('aria-pressed', value)
+    $('status').textContent = value
+      ? 'Illustrative exploded view. Gold cover, antenna and hatch mount.'
+      : 'Starlink panel assembled.'
+    setView(1.21, value ? 0.245 : 0.74)
+  }
+  function inspectPanel(active) {
+    if (active === !!detail) return
+    if (active) {
+      detail = { yaw, pitch, zoom }
+      yaw = aimYaw = 1.21
+      pitch = aimPitch = 0.58
+      zoom = aimZoom = 1
+      showLayers(true)
+    } else {
+      yaw = aimYaw = detail.yaw
+      pitch = aimPitch = detail.pitch
+      zoom = aimZoom = detail.zoom
+      detail = null
+      lift = 0
+      model.terminal.separate(0)
+      $('status').textContent = 'Exterior view.'
+    }
+    controls.hidden = active
+    $('feature').hidden = $('layers').hidden = !active
+    stage.classList.toggle('inspecting', active)
+    hint.textContent = active ? 'Illustrative layers · Drag to rotate' : 'Drag to rotate'
+    canvas.setAttribute(
+      'aria-label',
+      active
+        ? 'Starlink panel. Rotate with the arrow keys or drag. Use plus and minus to zoom. Escape returns to the car.'
+        : instructions,
+    )
+    canvas.focus({ preventScroll: true })
+    canvas.style.cursor = 'grab'
+    velocity = 0
+    schedule()
+  }
+  $('starlink').onclick = () => inspectPanel(true)
+  $('return').onclick = () => inspectPanel(false)
+  $('assembled').onclick = () => showLayers(false)
+  $('exploded').onclick = () => showLayers(true)
+  actions.set('starlink', () => (detail ? showLayers(!separated) : inspectPanel(true)))
+
+  function panelCamera(dt) {
+    const amount = Number(separated) - lift
+    if (amount) {
+      lift += smallMotion.matches ? amount : clamp(amount, -dt / 830, dt / 830)
+      schedule()
+    }
+    const t = lift * lift * (3 - 2 * lift)
+    model.terminal.separate(t)
+    const portrait = w < h
+    const radius = 1.76
+    const scale = Math.min(w * (portrait ? 0.99 : 0.84), h * (h < 420 ? 0.64 : 0.706)) * zoom
+    const target = model.terminal.focus.clone().add(new T.Vector3(0.082 * t, 0.263 * t, 0))
+    // Stay above the sheet metal as the viewer orbits around the roof.
+    const elevation = Math.max(pitch, 0.51 * Math.max(0, -Math.sin(yaw)))
+    camera.near = 0.03
+    camera.fov = (2 * Math.atan(h / (2 * scale * radius)) * 180) / Math.PI
+    camera.setViewOffset(w, h, w * (portrait ? 0.12 : 0.062) * t, h * (h < 420 ? 0.043 : -0.014), w, h)
+    camera.position
+      .set(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation))
+      .multiplyScalar(radius)
+      .add(target)
+    camera.lookAt(target)
+  }
+  function labelLayers() {
+    callouts.hidden = lift < 0.92 || drag
+    if (callouts.hidden) return
+    const p = new T.Vector3()
+    const right = w - (w > 760 || h < 420 ? 92 : 12)
+    const top = h < 420 ? 25 : h * (w < h ? 0.29 : 0.21)
+    const bottom = h - (h < 420 ? 50 : 114)
+    const labels = Array.from(callouts.children)
+    let next = top
+    const widths = labels.map((label) => label.offsetWidth)
+    model.terminal.anchors.forEach((anchor, i) => {
+      anchor.getWorldPosition(p).project(camera)
+      const x = ((1 + p.x) * w) / 2,
+        y = ((1 - p.y) * h) / 2
+      const label = labels[i]
+      const end = Math.min(right - widths[i], Math.max(w * (w < h ? 0.674 : 0.62), x + 0.055 * w))
+      const offset = clamp(y, next, bottom - (2 - i) * 34)
+      next = offset + 34
+      const distance = Math.hypot(end - x, offset - y)
+      label.style.transform = 'translate(' + end + 'px,' + offset + 'px)'
+      label.style.setProperty('--span', distance + 'px')
+      label.style.setProperty('--angle', Math.atan2(offset - y, end - x) + 'rad')
+    })
+  }
   function tilt(angle) {
+    if (detail) return clamp(angle, 0.145, 1.08)
     return inside ? clamp(angle, -1.06, 1) : clamp(angle, 0.041, 1.1)
   }
   function toggle(id, focus = false) {
     update(id, 1 - goal[id])
     $('status').textContent = names[id] + (goal[id] ? ' open' : ' closed')
     if (focus && goal[id]) {
-      if (id === 'trunk' && Math.sin(yaw) < 0.75) setView(1.18, 0.26)
+      if (id === 'trunk' && Math.sin(yaw) < 0.75)
+        setView(1.216, 0.234, w < h ? clamp((0.71 * h) / w, 1, 1.32) : 1.055)
       else if (id !== 'trunk' && Math.cos(yaw) * (id === 'left' ? 1 : -1) < 0.56)
         setView(id === 'left' ? -0.32 : Math.PI + 0.32, 0.2)
       else if (id !== 'trunk' && Math.sin(yaw) < -0.37) setView(id === 'left' ? 0.21 : Math.PI - 0.21, 0.185)
@@ -205,6 +306,7 @@ function init() {
     setWindow(id, 0)
   }
   function reset() {
+    inspectPanel(false)
     changeRoom(false)
     for (const id of ids) update(id, 0)
     for (const id of sides) setWindow(id, 0)
@@ -244,6 +346,10 @@ function init() {
   }
   document.addEventListener('fullscreenchange', expanded)
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && detail) {
+      inspectPanel(false)
+      return
+    }
     if (e.key === 'Escape' && inside) {
       changeRoom(false)
       return
@@ -280,7 +386,8 @@ function init() {
     }
     let node = caster.intersectObject(model.root, true)[0]?.object
     while (node) {
-      if (node.userData.part) return node.userData.part
+      if (node.userData.part)
+        return !detail || node.userData.part === 'starlink' ? node.userData.part : undefined
       node = node.parent
     }
   }
@@ -456,7 +563,7 @@ function init() {
       pose[id] = progress[id] ** 2 * (3 - 2 * progress[id])
     }
     animateControls(dt)
-    model.pose(pose)
+    model.pose(detail ? { ...pose, trunk: 0 } : pose)
     const doors = Math.max(pose.left, pose.right),
       open = Math.max(doors, pose.trunk)
     const mobile = w <= 760 && h > w
@@ -486,10 +593,12 @@ function init() {
       camera.fov = (2 * Math.atan(field / zoom) * 180) / Math.PI
       camera.position.set(-0.186 + 0.427 * front, 1.09, 0)
       camera.lookAt(camera.position.x - front * look, 1.09 - Math.sin(pitch), -Math.cos(yaw) * look)
-    } else camera.near = 0.1
+    } else if (detail) panelCamera(dt)
+    else camera.near = 0.1
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
     positionControls()
+    if (detail) labelLayers()
     for (const id of ids) {
       const pin = pins[id]
       // Avoid detaching or moving a pressed button during a drag or pinch.
@@ -501,6 +610,7 @@ function init() {
         y = ((1 - p.y) * h) / 2
       const facing = id === 'trunk' ? Math.sin(yaw) : (id === 'left' ? 1 : -1) * Math.cos(yaw)
       pin.hidden =
+        detail ||
         inside ||
         facing < 0.42 ||
         drag ||

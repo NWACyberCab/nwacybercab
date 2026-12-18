@@ -9,7 +9,7 @@ const sensorGlass = new T.MeshStandardMaterial({
   envMapIntensity: 0.78,
 })
 const sensorRim = new T.MeshStandardMaterial({ color: 0x424852, metalness: 0.69, roughness: 0.3 })
-function lens(parent, point, axis, radius, { mesh, gloss, seal }) {
+export function lens(parent, point, axis, radius, { mesh, gloss, seal }) {
   const n = new T.Vector3(...axis).normalize()
   const rotation = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), n)
   const add = (geometry, material, depth) => {
@@ -178,11 +178,12 @@ export function doorTrim(
   pane,
   { group, box, mesh, line, surface, finish, lit, seal, dark, chrome, gloss, mix, lerp, vec },
 ) {
-  const band = finish(0x3e3938, 0.04, 0.66, { envMapIntensity: 0.46 })
+  const band = finish(0x404041, 0.04, 0.64, { envMapIntensity: 0.46 })
   const alloy = finish(0x72675e, 0.51, 0.39)
-  const graphite = finish(0x242428, 0.09, 0.49, { envMapIntensity: 0.5 })
-  const pad = finish(0x393738, 0.04, 0.57, { envMapIntensity: 0.48 })
-  const amber = lit(0xf9ce99)
+  const graphite = finish(0x313235, 0.08, 0.53, { envMapIntensity: 0.5 })
+  const pad = finish(0x464648, 0.04, 0.57, { envMapIntensity: 0.48 })
+  const amber = lit(0xf0e2c8)
+  const insert = finish(0x6d6d6f, 0.2, 0.6, { envMapIntensity: 0.42 })
   const contour = (u, v, depth = 0) => {
     const p = inner(u, v)
     p[2] -= depth
@@ -192,7 +193,7 @@ export function doorTrim(
   surface(d, band, 60, 12, (u, v) => contour(u, 0.701 + 0.295 * v, 0.007 + 0.007 * Math.sin(Math.PI * v)))
   line(d, seal, 0.009, (u) => contour(u, 0.703, 0.012))
   line(d, alloy, 0.004, (u) => contour(u, 0.707, 0.021))
-  line(d, amber, 0.00145, (u) => contour(0.042 + 0.919 * u, 0.716, 0.023))
+  line(d, amber, 0.00095, (u) => contour(0.042 + 0.919 * u, 0.716, 0.023))
   for (const edge of [0, 1]) {
     line(d, seal, 0.006, (t) => mix(inner(edge, t), shell(edge, t), 0.36), 48)
     line(d, seal, 0.005, (u) => mix(inner(u, edge), shell(u, edge), 0.36))
@@ -208,7 +209,7 @@ export function doorTrim(
       lerp(p[2], 0.742 + 0.028 * u, v) - 0.009 * Math.sin(Math.PI * v) + 0.079 * u ** 12,
     ]
   }
-  surface(d, band, 48, 9, surround)
+  surface(d, insert, 48, 9, surround)
   const undercut = (u, v) => {
     const p = surround(u, 1)
     p[1] -= 0.022 * Math.sin(0.5 * Math.PI * v)
@@ -228,14 +229,14 @@ export function doorTrim(
     const edge = 0.606 + 0.059 * t + 0.093 * (1 - t) ** 6
     return [x, edge - 0.016 * Math.sin(v * Math.PI), 0.844 - (0.132 + 0.048 * t) * v * end]
   }
-  surface(d, graphite, 52, 14, shelf)
+  surface(d, insert, 52, 14, shelf)
   const skirt = (u, v) => {
     const p = shelf(u, 1)
     p[1] -= (0.167 + 0.073 * u) * v
     p[2] = lerp(p[2], 0.837, v ** 1.7 - 0.065 * Math.sin(Math.PI * v))
     return p
   }
-  surface(d, band, 52, 12, skirt)
+  surface(d, insert, 52, 12, skirt)
   line(d, graphite, 0.006, (u) => shelf(u, 1), 60)
   line(d, alloy, 0.002, (u) => skirt(u, 0.061), 60)
   surface(d, dark, 52, 2, (u, v) => mix(skirt(u, 1), shelf(u, 0), v))
