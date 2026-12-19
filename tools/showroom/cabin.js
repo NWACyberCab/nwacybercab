@@ -21,9 +21,11 @@ export function cabin(root, helpers) {
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
   texture.needsUpdate = true
-  const upholstery = coat(0x999b9c, 0.53, 0.025, { vertexColors: true, bumpMap: texture, bumpScale: 0.064 })
-  const thread = coat(0x67696c, 0.64)
-  const bolster = coat(0x787a7d, 0.56, 0.03, { bumpMap: texture, bumpScale: 0.042 })
+  // Broad studio reflections should reveal the grain without washing out the graphite trim.
+  const leather = { bumpMap: texture, bumpScale: 0.064, envMapIntensity: 0.26 }
+  const upholstery = coat(0x5b5b59, 0.69, 0, { ...leather, vertexColors: true })
+  const thread = coat(0x494846, 0.74)
+  const bolster = coat(0x50504f, 0.7, 0, leather)
   const carpet = coat(0x383636, 0.97, 0, { vertexColors: true, bumpMap: texture, bumpScale: 0.08 })
   const trim = coat(0x585453, 0.34, 0.48)
   const matte = coat(0x2e2c2d, 0.56)
@@ -89,7 +91,13 @@ export function cabin(root, helpers) {
       const x = 2 * u - 1
       let shade = 0.94 - 0.38 * x ** 6 - 0.26 * (v * 2 - 1) ** 8 + 0.08 * x + 0.065 * v
       if (!head) shade *= back ? 0.75 + 0.24 * v : 0.84 + 0.13 * Math.cos(v * PI)
-      if (!head) shade -= 0.31 * (back ? (1 - v) ** 8 : v ** 8)
+      if (head) shade *= 0.87
+      else {
+        shade -= 0.31 * (back ? (1 - v) ** 8 : v ** 8)
+        // Contact shadows beneath the headrest and alongside the shared armrest.
+        if (back) shade *= 1 - 0.32 * bump(x, 0.54) * v ** 6
+        else shade *= 1 - 0.44 * bump(x + Math.sign(g.position.z), 0.27) * clamp(v * 2)
+      }
       for (let i = 0; i < seams.length; i++) shade -= 0.53 * bump(groove(x, v, i), 0.017)
       return max(0.22, shade)
     })
